@@ -25,7 +25,7 @@ then (5) backport where practical, (6) Tern's own fix only where upstream has no
 | Media duration notification | Fixed: `d6b4660051` (servo#49889) | — | **Backported** |
 | Video row stride ignored when rendering | Fixed: `694501d2eb` (servo#49661) | — | **Backported** |
 | Player factories / crucial elements check | Fixed: `7ad52bb913` (servo#50181) | — | **Backported** |
-| Player/GstPlay reference cycles (memory leak) | Fixed: `85c78cb89b` (servo#49784) | — | **Deferred**: depends on a `SeekLock` type not in 0.8 and overlaps Tern's MSE/zero-copy player patches; needs a careful port with media regression runs |
+| Player/GstPlay reference cycles (memory leak) | Fixed: `85c78cb89b` (servo#49784) | — | **Backported** (v0.3.0) |
 | WebSocket references held by network threads (leak) | Fixed: `ddc6f9c5b9` (servo#49602) | — | **Backported** 2026-11-30 (servo-net-traits is vendored now) |
 | YouTube `client error (SendRequest)` | Fixed: `552c43da1a` (servo#49981, 64 KiB HTTP/2 header list) | fixed | Tern already raised it to 256 KiB (superset) — keep Tern's |
 | Directory upload (`webkitdirectory`) | Implemented after 0.8: `10f893d96f` (servo#49935) | — | Not backported yet (touches net + traits); listed in KNOWN-LIMITATIONS |
