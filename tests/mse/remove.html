@@ -1,0 +1,25 @@
+<!doctype html><meta charset=utf-8><title>mse-remove</title>
+<video id=v muted></video>
+<script>
+// Regression test: SourceBuffer.remove() must actually free buffered ranges (upstream
+// GStreamer 1.28.9 stubbed it). Uses tests/media/v_only.webm from tests/make-media.sh.
+const out = (s) => { window.__result = s; document.title = s; };
+const ranges = (b) => { const r = []; for (let i = 0; i < b.length; i++) r.push([+b.start(i).toFixed(2), +b.end(i).toFixed(2)]); return r; };
+const until = (sb) => new Promise((ok) => sb.addEventListener('updateend', ok, { once: true }));
+(async () => {
+  try {
+    const ms = new MediaSource();
+    v.src = URL.createObjectURL(ms);
+    await new Promise((ok) => ms.addEventListener('sourceopen', ok, { once: true }));
+    const sb = ms.addSourceBuffer('video/webm; codecs="vp9"');
+    const data = await (await fetch('/media/v_only.webm')).arrayBuffer();
+    sb.appendBuffer(data); await until(sb);
+    const full = ranges(sb.buffered);
+    sb.remove(0, 4); await until(sb);
+    const afterFront = ranges(sb.buffered);
+    sb.remove(0, Infinity); await until(sb);
+    const afterAll = ranges(sb.buffered);
+    out(JSON.stringify({ full, afterFront, afterAll }));
+  } catch (e) { out('EXC ' + e.name + ': ' + e.message); }
+})();
+</script>

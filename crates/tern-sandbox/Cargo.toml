@@ -1,0 +1,12 @@
+[package]
+name = "tern-sandbox"
+description = "Confinement for Tern's web content processes: Landlock + seccomp-bpf on Linux, Seatbelt on macOS."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

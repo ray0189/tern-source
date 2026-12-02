@@ -1,0 +1,99 @@
+{
+ "args": [
+  "--webdriver",
+  "7317",
+  "--config-dir",
+  "/var/folders/zq/9h81szqj2lzgrsftrzwkfgkc0000gn/T/servoshell-25go4qal",
+  "--enable-experimental-web-platform-features"
+ ],
+ "features": {
+  "userActivation": "object",
+  "IntersectionObserver": "function",
+  "ResizeObserver": "function",
+  "WebSocket": "function",
+  "SharedWorker": "function",
+  "webgl": true,
+  "visualViewport": "undefined",
+  "requestMediaKeySystemAccess": "undefined",
+  "clipboard": "object",
+  "CompressionStream": "function",
+  "mediaCapabilities": "undefined",
+  "BroadcastChannel": "function",
+  "OffscreenCanvas": "function",
+  "storage": "object",
+  "WebAssembly": "object",
+  "PublicKeyCredential": "undefined",
+  "permissions": "object",
+  "cookieStore": "undefined",
+  "getVideoPlaybackQuality": "undefined",
+  "adoptedStyleSheets": false,
+  "Worker": "function",
+  "serviceWorker": "undefined",
+  "subtle": "object",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:153.0) Servo/0.8.0 Firefox/153.0",
+  "structuredClone": "function",
+  "Notification": "function",
+  "FontFace": "function",
+  "webgl2": true,
+  "credentials": "undefined",
+  "indexedDB": "object",
+  "MediaSource": "undefined",
+  "RTCPeerConnection": "undefined"
+ },
+ "youtube": [
+  {
+   "buffered": "",
+   "w": 0,
+   "error": "Your browser can't play this video.\nLearn more",
+   "rs": 0,
+   "src": "",
+   "video": true,
+   "paused": true,
+   "netErrors": [],
+   "state": -1,
+   "t": 0
+  },
+  {
+   "video": true,
+   "t": 0,
+   "paused": true,
+   "src": "",
+   "netErrors": [],
+   "error": "Your browser can't play this video.\nLearn more",
+   "w": 0,
+   "buffered": "",
+   "rs": 0,
+   "state": -1
+  },
+  {
+   "error": "Your browser can't play this video.\nLearn more",
+   "w": 0,
+   "video": true,
+   "rs": 0,
+   "src": "",
+   "paused": true,
+   "state": -1,
+   "t": 0,
+   "netErrors": [],
+   "buffered": ""
+  },
+  {
+   "error": "Your browser can't play this video.\nLearn more",
+   "paused": true,
+   "netErrors": [],
+   "buffered": "",
+   "video": true,
+   "state": -1,
+   "rs": 0,
+   "w": 0,
+   "src": "",
+   "t": 0
+  }
+ ],
+ "exit": null,
+ "log_tail": [
+  "UNSUPPORTED (log once): POSSIBLE ISSUE: unit 1 GLD_TEXTURE_INDEX_2D is unloadable and bound to sampler type (Float) - using zero texture because texture unloadable",
+  "LegacyDataMixin will be applied to all legacy elements.",
+  "Set `_legacyUndefinedCheck: true` on element class to enable."
+ ]
+}

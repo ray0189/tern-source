@@ -1,0 +1,45 @@
+{
+ "wikipedia-type-search": {
+  "status": "PASS",
+  "check": [
+   "/wiki/Rust_(programming_language)",
+   "Rust (programming language)"
+  ]
+ },
+ "ddg-type-search": {
+  "status": "PASS",
+  "check": [
+   "?ia=web&origin=funnel_home_website&t=h_&q=servo+web+engine",
+   10
+  ]
+ },
+ "translate-typing": {
+  "status": "PASS",
+  "check": true
+ },
+ "github-spa-tab": {
+  "status": "PASS",
+  "check": [
+   "/servo/servo/pulls",
+   25
+  ]
+ },
+ "hn-more-link": {
+  "status": "PASS",
+  "check": [
+   "?p=2",
+   30
+  ]
+ },
+ "mdn-sidebar-link": {
+  "status": "PASS",
+  "check": [
+   "/en-US/docs/Web/CSS/Guides/Flexible_box_layout",
+   "CSS flexible box layout"
+  ]
+ },
+ "wikipedia-link-click": {
+  "status": "PASS",
+  "check": "/wiki/Mozilla_Public_License"
+ }
+}

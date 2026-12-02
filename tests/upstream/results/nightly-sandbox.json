@@ -1,0 +1,22 @@
+{
+ "args": [
+  "--webdriver",
+  "7317",
+  "--config-dir",
+  "/var/folders/zq/9h81szqj2lzgrsftrzwkfgkc0000gn/T/servoshell-006wf0kg",
+  "--multiprocess",
+  "--sandbox"
+ ],
+ "features": null,
+ "youtube": null,
+ "error": "no WebDriver session",
+ "exit": null,
+ "log_tail": [
+  "Sandboxing is not supported on Windows, iOS, ARM, RISC-V targets and android. (thread main, at components/servo/servo.rs:1534)",
+  "UnregisterReporter: 'system-content-46092' name is unknown (thread MemoryProfiler, at components/profile/mem.rs:100)",
+  "[2026-11-24T19:26:30Z ERROR servoshell::panic_hook] UnregisterReporter: 'system-content-46092' name is unknown",
+  "[2026-11-24T19:31:30Z ERROR warp::server::run] server connection error: hyper::Error(BodyWrite, Os { code: 32, kind: BrokenPipe, message: \"Broken pipe\" })",
+  "[2026-11-24T19:31:30Z ERROR warp::server::run] server connection error: hyper::Error(BodyWrite, Os { code: 32, kind: BrokenPipe, message: \"Broken pipe\" })",
+  "[2026-11-24T19:31:30Z ERROR warp::server::run] server connection error: hyper::Error(BodyWrite, Os { code: 32, kind: BrokenPipe, message: \"Broken pipe\" })"
+ ]
+}

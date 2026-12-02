@@ -1,0 +1,31 @@
+[package]
+name = "tern-media"
+description = "Tern media telemetry and decoder policy on top of Servo's GStreamer backend."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc = "0.2"
+gstreamer = { version = "0.25", features = ["v1_24"] }
+serde = { version = "1", features = ["derive"] }
+gstreamer-app = "0.25"
+gstreamer-video = { version = "0.25", features = ["v1_24"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+# The Mac is built against Homebrew GStreamer 1.28; Linux distributions ship 1.24 (the MSE
+# library's minimum), so the newer bindings are only requested on macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+gstreamer = { version = "0.25", features = ["v1_28"] }
+gstreamer-video = { version = "0.25", features = ["v1_28"] }
+
+[[bin]]
+name = "tern-mediabench"
+path = "src/bin/tern-mediabench.rs"
+
+[[bin]]
+name = "tern-player"
+path = "src/bin/tern-player.rs"

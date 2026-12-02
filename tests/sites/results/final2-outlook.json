@@ -1,0 +1,47 @@
+{
+ "outlook-signin": {
+  "url": "https://outlook.live.com/owa/",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    "www.microsoft.com",
+    8
+   ],
+   "meta": {
+    "title": "Microsoft Outlook Personal Email and Calendar | Microsoft 365",
+    "host": "www.microsoft.com",
+    "text": 11547,
+    "links": 300,
+    "scrollable": true
+   },
+   "console_errors": 21,
+   "first_errors": [
+    "Error at https://www.microsoft.com/etc.clientlibs/onecloud/clientlibs/clientlib-onecloud-util.ACSHASHf9af4146713cc77d59a4ab6cfe87ae75.min.js:1:1 redeclaration of let OneCloudUtil",
+    "Error at https://www.microsoft.com/etc.clientlibs/onecloud/clientlibs/clientlib-localstorage.ACSHASHb884ef4864d6867bd00aa4a7a5cfb368.min.js:1:1 redeclaration of let LocalStorageUtil",
+    "Error at https://www.microsoft.com/etc.clientlibs/onecloud/clientlibs/clientlib-onecloud-util.ACSHASHf9af4146713cc77d59a4ab6cfe87ae75.min.js:1:1 redeclaration of let OneCloudUtil"
+   ],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": [
+    "www.microsoft.com",
+    8
+   ],
+   "meta": {
+    "title": "Microsoft Outlook Personal Email and Calendar | Microsoft 365",
+    "host": "www.microsoft.com",
+    "text": 10935,
+    "links": 297,
+    "scrollable": true
+   },
+   "console_errors": 21,
+   "first_errors": [
+    "Error at https://www.microsoft.com/etc.clientlibs/onecloud/clientlibs/clientlib-onecloud-util.ACSHASHf9af4146713cc77d59a4ab6cfe87ae75.min.js:1:1 redeclaration of let OneCloudUtil",
+    "Error at https://www.microsoft.com/etc.clientlibs/onecloud/clientlibs/clientlib-localstorage.ACSHASHb884ef4864d6867bd00aa4a7a5cfb368.min.js:1:1 redeclaration of let LocalStorageUtil",
+    "Error at https://www.microsoft.com/etc.clientlibs/onecloud/clientlibs/clientlib-onecloud-util.ACSHASHf9af4146713cc77d59a4ab6cfe87ae75.min.js:1:1 redeclaration of let OneCloudUtil"
+   ],
+   "crashed": false
+  }
+ }
+}

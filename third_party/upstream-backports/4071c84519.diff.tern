@@ -1,0 +1,14 @@
+diff --git a/third_party/servo-script/dom/intersectionobserver/intersectionobserver.rs b/third_party/servo-script/dom/intersectionobserver/intersectionobserver.rs
+index db4e47fef7226..91de52864618f 100644
+--- a/third_party/servo-script/dom/intersectionobserver/intersectionobserver.rs
++++ b/third_party/servo-script/dom/intersectionobserver/intersectionobserver.rs
+@@ -966,8 +966,7 @@ fn compute_the_intersection(
+ 
+                     let current_offset = frame_container
+                         .upcast::<Node>()
+-                        .padding_box(cx)
+-                        .unwrap()
++                        .padding_box(cx)?
+                         .origin
+                         .to_vector();
+                     intersection_rect.origin += current_offset;

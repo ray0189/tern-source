@@ -1,0 +1,39 @@
+{
+ "gmail-signin": {
+  "url": "https://mail.google.com/",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    "accounts.google.com",
+    true
+   ],
+   "meta": {
+    "title": "Gmail",
+    "host": "accounts.google.com",
+    "text": 212,
+    "links": 4,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": [
+    "accounts.google.com",
+    true
+   ],
+   "meta": {
+    "title": "Gmail",
+    "host": "accounts.google.com",
+    "text": 212,
+    "links": 4,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ }
+}

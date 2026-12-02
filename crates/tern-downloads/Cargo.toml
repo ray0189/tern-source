@@ -1,0 +1,16 @@
+[package]
+name = "tern-downloads"
+description = "Tern's download manager: fetching, naming, progress, cancel and resume."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+url = "2.5"
+percent-encoding = "2"
+base64 = "0.22"
+crossbeam-channel = "0.5"
+
+[dev-dependencies]
+tempfile = "3"

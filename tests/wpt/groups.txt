@@ -1,0 +1,4 @@
+fetch/api xhr cookies/js cookiestore
+dom/nodes dom/events dom/abort dom/collections url encoding html/dom/documents
+IndexedDB webstorage storage FileAPI streams/readable-streams WebCryptoAPI/digest workers/semantics webmessaging/broadcastchannel clipboard-apis html/webappapis/timers html/webappapis/structured-clone permissions
+websockets intersection-observer resize-observer css/cssom css/cssom-view css/css-font-loading visual-viewport html/browsers/history/the-history-interface html/semantics/forms/the-input-element

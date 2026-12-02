@@ -1,0 +1,606 @@
+{
+ "google-search": {
+  "url": "https://www.google.com/search?q=servo+web+engine&hl=en",
+  "shield_on": {
+   "status": "PASS",
+   "check": 9,
+   "meta": {
+    "title": "servo web engine - Google Search",
+    "host": "www.google.com",
+    "text": 4729,
+    "links": 51,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": 9,
+   "meta": {
+    "title": "servo web engine - Google Search",
+    "host": "www.google.com",
+    "text": 4747,
+    "links": 51,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "wikipedia-article": {
+  "url": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    1812,
+    true
+   ],
+   "meta": {
+    "title": "Rust (programming language) - Wikipedia",
+    "host": "en.wikipedia.org",
+    "text": 76747,
+    "links": 2036,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": [
+    1812,
+    true
+   ],
+   "meta": {
+    "title": "Rust (programming language) - Wikipedia",
+    "host": "en.wikipedia.org",
+    "text": 76747,
+    "links": 2036,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "wikipedia-search": {
+  "url": "https://en.wikipedia.org/w/index.php?search=Servo+(software)&title=Special:Search",
+  "shield_on": {
+   "status": "PASS",
+   "check": "Servo (software)",
+   "meta": {
+    "title": "Servo (software) - Wikipedia",
+    "host": "en.wikipedia.org",
+    "text": 8481,
+    "links": 470,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": "Servo (software)",
+   "meta": {
+    "title": "Servo (software) - Wikipedia",
+    "host": "en.wikipedia.org",
+    "text": 8481,
+    "links": 470,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "github-repo": {
+  "url": "https://github.com/servo/servo",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    43,
+    true
+   ],
+   "meta": {
+    "title": "GitHub - servo/servo: Servo aims to empower developers with a lightweight, high-",
+    "host": "github.com",
+    "text": 5699,
+    "links": 229,
+    "scrollable": true
+   },
+   "console_errors": 5,
+   "first_errors": [
+    "Error at https://github.githubassets.com/assets/19673-41915c71a88c9d64.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined",
+    "Error at https://github.githubassets.com/assets/19673-41915c71a88c9d64.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined",
+    "Error at https://github.githubassets.com/assets/19673-41915c71a88c9d64.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined"
+   ],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": [
+    43,
+    true
+   ],
+   "meta": {
+    "title": "GitHub - servo/servo: Servo aims to empower developers with a lightweight, high-",
+    "host": "github.com",
+    "text": 5699,
+    "links": 229,
+    "scrollable": true
+   },
+   "console_errors": 5,
+   "first_errors": [
+    "Error at https://github.githubassets.com/assets/19673-41915c71a88c9d64.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined",
+    "Error at https://github.githubassets.com/assets/19673-41915c71a88c9d64.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined",
+    "Error at https://github.githubassets.com/assets/19673-41915c71a88c9d64.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined"
+   ],
+   "crashed": false
+  }
+ },
+ "hackernews": {
+  "url": "https://news.ycombinator.com/",
+  "shield_on": {
+   "status": "PASS",
+   "check": 30,
+   "meta": {
+    "title": "Hacker News",
+    "host": "news.ycombinator.com",
+    "text": 4028,
+    "links": 224,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": 30,
+   "meta": {
+    "title": "Hacker News",
+    "host": "news.ycombinator.com",
+    "text": 4036,
+    "links": 224,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "reddit-sub": {
+  "url": "https://www.reddit.com/r/rust/",
+  "shield_on": {
+   "status": "PASS",
+   "check": 27,
+   "meta": {
+    "title": "The Rust Programming Language",
+    "host": "www.reddit.com",
+    "text": 13800,
+    "links": 215,
+    "scrollable": true
+   },
+   "console_errors": 37,
+   "first_errors": [
+    "Unhandled promise rejection: OperationError: fetchStart hasn't been implemented. {}",
+    "Unhandled promise rejection: (new TypeError(\"this._trackEl.animate is not a function\", \"https://www.redditstatic.com/js/concat?prefix=en-US/&chunks=0Jl6MhvSjs,0cpdjBYZw_,1NCv4TLczo,1TGPu13upi,1Yym2Glj",
+    "Unhandled promise rejection: (new TypeError(\"this._trackEl.animate is not a function\", \"https://www.redditstatic.com/js/concat?prefix=en-US/&chunks=0Jl6MhvSjs,0cpdjBYZw_,1NCv4TLczo,1TGPu13upi,1Yym2Glj"
+   ],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": 27,
+   "meta": {
+    "title": "The Rust Programming Language",
+    "host": "www.reddit.com",
+    "text": 11171,
+    "links": 217,
+    "scrollable": true
+   },
+   "console_errors": 35,
+   "first_errors": [
+    "Unhandled promise rejection: OperationError: fetchStart hasn't been implemented. {}",
+    "Unhandled promise rejection: OperationError: fetchStart hasn't been implemented. {}",
+    "Unhandled promise rejection: (new TypeError(\"this._trackEl.animate is not a function\", \"https://www.redditstatic.com/js/concat?prefix=en-US/&chunks=0Jl6MhvSjs,0cpdjBYZw_,1NCv4TLczo,1TGPu13upi,1Yym2Glj"
+   ],
+   "crashed": false
+  }
+ },
+ "amazon-search": {
+  "url": "https://www.amazon.com/s?k=usb+c+cable",
+  "shield_on": {
+   "status": "PASS",
+   "check": 22,
+   "meta": {
+    "title": "Amazon.com : usb c cable",
+    "host": "www.amazon.com",
+    "text": 16468,
+    "links": 479,
+    "scrollable": true
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Unhandled promise rejection: (new TypeError(\"Network error: Load cancelled\", \"\"))"
+   ],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": 22,
+   "meta": {
+    "title": "Amazon.com : usb c cable",
+    "host": "www.amazon.com",
+    "text": 16481,
+    "links": 488,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "youtube-watch": {
+  "url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+  "shield_on": {
+   "status": "FAIL",
+   "check": null,
+   "meta": {
+    "title": "",
+    "host": "www.youtube.com",
+    "text": 0,
+    "links": 0,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": [
+    4,
+    854,
+    20
+   ],
+   "meta": {
+    "title": "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film - YouTube",
+    "host": "www.youtube.com",
+    "text": 948,
+    "links": 39,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "mdn-docs": {
+  "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript",
+  "shield_on": {
+   "status": "FAIL",
+   "check": [
+    false,
+    90
+   ],
+   "meta": {
+    "title": "JavaScript | MDN",
+    "host": "developer.mozilla.org",
+    "text": 6761,
+    "links": 615,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "FAIL",
+   "check": [
+    false,
+    90
+   ],
+   "meta": {
+    "title": "JavaScript | MDN",
+    "host": "developer.mozilla.org",
+    "text": 6761,
+    "links": 615,
+    "scrollable": true
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at https://www.youtube.com/s/player/b485e332/player_es6.vflset/en_GB/base.js:131:75 uncaught exception: SecurityError: The operation is insecure."
+   ],
+   "crashed": false
+  }
+ },
+ "stackoverflow": {
+  "url": "https://stackoverflow.com/questions/11227809",
+  "shield_on": {
+   "status": "FAIL",
+   "check": [
+    false,
+    0
+   ],
+   "meta": {
+    "title": "Just a moment...",
+    "host": "stackoverflow.com",
+    "text": 696,
+    "links": 2,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "FAIL",
+   "check": [
+    false,
+    0
+   ],
+   "meta": {
+    "title": "Just a moment...",
+    "host": "stackoverflow.com",
+    "text": 0,
+    "links": 0,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "bbc-news": {
+  "url": "https://www.bbc.com/news",
+  "shield_on": {
+   "status": "PASS",
+   "check": 85,
+   "meta": {
+    "title": "BBC News - Breaking news, video and the latest top stories from the U.S. and aro",
+    "host": "www.bbc.com",
+    "text": 8196,
+    "links": 160,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "FAIL",
+   "check": 0,
+   "meta": {
+    "title": "java - Why is conditional processing of a sorted array faster than of an unsorte",
+    "host": "stackoverflow.com",
+    "text": 0,
+    "links": 0,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "gmail-signin": {
+  "url": "https://mail.google.com/",
+  "shield_on": {
+   "status": "FAIL",
+   "check": [
+    "mail.google.com",
+    false
+   ],
+   "meta": {
+    "title": "Error loading page",
+    "host": "mail.google.com",
+    "text": 57,
+    "links": 0,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "FAIL",
+   "check": [
+    "mail.google.com",
+    false
+   ],
+   "meta": {
+    "title": "Error loading page",
+    "host": "mail.google.com",
+    "text": 57,
+    "links": 0,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "chatgpt": {
+  "url": "https://chatgpt.com/",
+  "shield_on": {
+   "status": "FAIL",
+   "check": [
+    false,
+    "Error loading page"
+   ],
+   "meta": {
+    "title": "Error loading page",
+    "host": "mail.google.com",
+    "text": 57,
+    "links": 0,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "PASS",
+   "check": [
+    true,
+    "ChatGPT: Chat, Work, Create & Code with AI"
+   ],
+   "meta": {
+    "title": "ChatGPT: Chat, Work, Create & Code with AI",
+    "host": "chatgpt.com",
+    "text": 625,
+    "links": 30,
+    "scrollable": true
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at :0:1 uncaught exception: undefined"
+   ],
+   "crashed": false
+  }
+ },
+ "discord-login": {
+  "url": "https://discord.com/login",
+  "shield_on": {
+   "status": "FAIL",
+   "check": false,
+   "meta": {
+    "title": "Error loading page",
+    "host": "mail.google.com",
+    "text": 57,
+    "links": 0,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "FAIL",
+   "check": false,
+   "meta": {
+    "title": "Discord",
+    "host": "discord.com",
+    "text": 0,
+    "links": 0,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "google-maps": {
+  "url": "https://www.google.com/maps/@51.5072,-0.1276,13z?hl=en",
+  "shield_on": {
+   "status": "FAIL",
+   "check": [
+    0,
+    false
+   ],
+   "meta": {
+    "title": "Error loading page",
+    "host": "chatgpt.com",
+    "text": 57,
+    "links": 0,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "FAIL",
+   "check": "EXC can't access property \"innerText\", document.body is null",
+   "meta": {
+    "title": "",
+    "host": "consent.google.com",
+    "text": 0,
+    "links": 0,
+    "scrollable": false
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at https://discord.com/assets/libdiscore-wasm-fetch.5306b4c88499697d.js:1:10079 can't access property \"open\", e is undefined"
+   ],
+   "crashed": false
+  }
+ },
+ "outlook-signin": {
+  "url": "https://outlook.live.com/owa/",
+  "shield_on": {
+   "status": "FAIL",
+   "check": [
+    "outlook.live.com",
+    0
+   ],
+   "meta": {
+    "title": "Outlook",
+    "host": "outlook.live.com",
+    "text": 0,
+    "links": 0,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  },
+  "shield_off": {
+   "status": "FAIL",
+   "check": [
+    "outlook.live.com",
+    0
+   ],
+   "meta": {
+    "title": "Outlook",
+    "host": "outlook.live.com",
+    "text": 0,
+    "links": 0,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "x-login": {
+  "url": "https://x.com/i/flow/login",
+  "shield_on": {
+   "status": "FAIL",
+   "check": false,
+   "meta": {
+    "title": "X - The Everything App / X",
+    "host": "x.com",
+    "text": 224,
+    "links": 6,
+    "scrollable": false
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at :0:1 uncaught exception: undefined"
+   ],
+   "crashed": true
+  },
+  "shield_off": {
+   "status": "FAIL",
+   "check": false,
+   "meta": {
+    "title": "X - The Everything App / X",
+    "host": "x.com",
+    "text": 224,
+    "links": 6,
+    "scrollable": false
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at :0:1 uncaught exception: undefined"
+   ],
+   "crashed": false
+  }
+ }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "tern-shield"
+description = "Tern's native content-blocking layer built on Brave's open-source adblock-rust engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "single-thread"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2.5"
+
+[dev-dependencies]
+tempfile = "3"

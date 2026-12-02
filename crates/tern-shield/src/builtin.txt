@@ -1,0 +1,89 @@
+! Title: Tern Built-in Shield
+! Description: A small, original seed list Tern ships so protection works on first launch,
+!              before remote lists have been downloaded. Domain names are factual identifiers.
+! License: MPL-2.0
+!
+! --- Advertising networks ---
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||adservice.google.com^
+||amazon-adsystem.com^
+||adnxs.com^
+||adsrvr.org^
+||criteo.com^
+||criteo.net^
+||taboola.com^
+||outbrain.com^
+||pubmatic.com^
+||rubiconproject.com^
+||openx.net^
+||casalemedia.com^
+||moatads.com^
+||media.net^
+||yieldmo.com^
+||smartadserver.com^
+||adform.net^
+||33across.com^
+||sharethrough.com^
+||teads.tv^
+||zedo.com^
+||popads.net^
+||propellerads.com^
+! --- Analytics and tracking ---
+||google-analytics.com^
+||googletagmanager.com^$third-party
+||googletagservices.com^
+||analytics.tiktok.com^
+||connect.facebook.net^$third-party
+||facebook.com/tr^
+||bat.bing.com^
+||clarity.ms^
+||hotjar.com^
+||hotjar.io^
+||mixpanel.com^$third-party
+||segment.io^
+||cdn.segment.com^
+||fullstory.com^
+||quantserve.com^
+||scorecardresearch.com^
+||chartbeat.com^
+||chartbeat.net^
+||newrelic.com^$third-party
+||nr-data.net^
+||mouseflow.com^
+||crazyegg.com^
+||branch.io^$third-party
+||app-measurement.com^
+||ads-twitter.com^
+||analytics.twitter.com^
+||static.ads-twitter.com^
+||px.ads.linkedin.com^
+||snap.licdn.com^
+||sc-static.net^$third-party
+||pinimg.com/ct/^
+||ct.pinterest.com^
+||demdex.net^
+||omtrdc.net^
+||everesttech.net^
+||krxd.net^
+||bluekai.com^
+||exelator.com^
+||rlcdn.com^
+||agkn.com^
+! --- Fingerprinting / session replay ---
+||fingerprintjs.com^$third-party
+||fpjs.io^
+||iovation.com^$third-party
+! --- Generic URL patterns ---
+/pagead/js/adsbygoogle.js
+/adsbygoogle.js
+/prebid.js$script,third-party
+/gpt.js$script,third-party
+! --- Cosmetic: generic ad slots ---
+##.adsbygoogle
+##ins.adsbygoogle
+##[id^="div-gpt-ad"]
+##.ad-banner
+##.ad-container
+##.advertisement

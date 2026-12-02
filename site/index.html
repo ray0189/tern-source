@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tern Browser</title>
+<meta name="description" content="Tern is a fast, private web browser written in Rust on the Servo engine, with native ad and tracker blocking.">
+<link rel="icon" href="assets/favicon.png">
+<style>
+  :root {
+    --bg: #0b0e13; --bg2: #11161f; --card: #151b26; --line: #232b38;
+    --text: #e9ebf0; --muted: #9aa1af; --faint: #6b7383;
+    --tide: #4fd6be; --iris: #a38eff; --sky: #62b6ff;
+    --radius: 18px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #f5f6f8; --bg2: #ffffff; --card: #ffffff; --line: #dde1e7;
+      --text: #151a22; --muted: #586070; --faint: #8a92a0;
+      --tide: #0f9e87; --iris: #6b55e0; --sky: #217fd6;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+  /* nav */
+  nav { position: sticky; top: 0; z-index: 10; backdrop-filter: saturate(1.4) blur(14px);
+    background: color-mix(in srgb, var(--bg) 78%, transparent); border-bottom: 1px solid var(--line); }
+  nav .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; }
+  .brand img { width: 28px; height: 28px; }
+  nav .links { margin-left: auto; display: flex; gap: 22px; font-size: 14px; color: var(--muted); }
+  nav .links a { text-decoration: none; } nav .links a:hover { color: var(--text); }
+
+  /* hero */
+  .hero { position: relative; overflow: hidden; padding: 96px 0 64px; text-align: center; }
+  .hero::before { content: ""; position: absolute; inset: -40% -10% auto; height: 640px;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--tide) 32%, transparent), transparent 70%),
+                radial-gradient(closest-side at 70% 60%, color-mix(in srgb, var(--iris) 26%, transparent), transparent 70%);
+    filter: blur(10px); z-index: -1; animation: drift 14s ease-in-out infinite alternate; }
+  @keyframes drift { from { transform: translateX(-3%); } to { transform: translateX(3%); } }
+  .hero img.logo { width: 112px; height: 112px; filter: drop-shadow(0 18px 40px rgb(0 0 0 / .35)); }
+  h1 { font-size: clamp(40px, 7vw, 72px); line-height: 1.02; letter-spacing: -0.03em; margin: 22px 0 14px; }
+  h1 span { background: linear-gradient(100deg, var(--tide), var(--sky) 50%, var(--iris));
+    -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lede { font-size: clamp(17px, 2.2vw, 21px); color: var(--muted); max-width: 680px; margin: 0 auto; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin: 34px 0 12px; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 14px 22px; border-radius: 14px;
+    font-weight: 600; text-decoration: none; transition: transform .15s ease, box-shadow .15s ease, background .15s; }
+  .btn.primary { background: linear-gradient(135deg, var(--tide), var(--sky)); color: #05211c;
+    box-shadow: 0 10px 30px color-mix(in srgb, var(--tide) 35%, transparent); }
+  .btn.primary:hover { transform: translateY(-2px); box-shadow: 0 16px 40px color-mix(in srgb, var(--tide) 45%, transparent); }
+  .btn.ghost { border: 1px solid var(--line); background: var(--card); }
+  .btn.ghost:hover { border-color: var(--muted); }
+  .meta { font-size: 13px; color: var(--faint); }
+
+  /* screenshot */
+  .shot { margin: 48px auto 0; max-width: 1040px; border-radius: 16px; overflow: hidden;
+    border: 1px solid var(--line); box-shadow: 0 40px 90px rgb(0 0 0 / .45); }
+  .shot img { display: block; width: 100%; height: auto; }
+
+  /* stats */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 72px 0 0; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+  .stat b { display: block; font-size: 30px; letter-spacing: -0.02em; color: var(--tide); }
+  .stat span { font-size: 14px; color: var(--muted); }
+
+  /* features */
+  section { padding: 88px 0 0; }
+  h2 { font-size: clamp(28px, 4vw, 40px); letter-spacing: -0.02em; margin: 0 0 10px; }
+  .sub { color: var(--muted); margin: 0 0 34px; max-width: 640px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px;
+    transition: transform .2s ease, border-color .2s ease; }
+  .card:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--tide) 50%, var(--line)); }
+  .card h3 { margin: 14px 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--tide) 16%, transparent); color: var(--tide); }
+  .ico svg { width: 22px; height: 22px; }
+
+  /* gallery */
+  .gallery { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
+  .gallery figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .gallery img { display: block; width: 100%; height: auto; }
+  .gallery figcaption { padding: 12px 16px; font-size: 14px; color: var(--muted); }
+  .gallery .tall { grid-row: span 2; }
+
+  /* install */
+  .steps { counter-reset: s; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; position: relative; }
+  .step::before { counter-increment: s; content: counter(s); position: absolute; top: 20px; right: 22px;
+    font-size: 40px; font-weight: 800; color: color-mix(in srgb, var(--text) 8%, transparent); }
+  .step h3 { margin: 0 0 6px; font-size: 17px; } .step p { margin: 0; color: var(--muted); font-size: 15px; }
+  code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; background: var(--bg2); border: 1px solid var(--line);
+    padding: 2px 6px; border-radius: 6px; }
+  .note { margin-top: 16px; padding: 14px 18px; border-radius: 14px; font-size: 14px; color: var(--muted);
+    border: 1px dashed var(--line); }
+
+  footer { margin: 96px 0 0; padding: 32px 0 48px; border-top: 1px solid var(--line); color: var(--faint); font-size: 14px; }
+  footer .wrap { display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; }
+
+  @media (max-width: 860px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .grid, .steps, .gallery { grid-template-columns: 1fr; }
+    .gallery .tall { grid-row: auto; }
+    nav .links { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .hero::before { animation: none; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="assets/icon.png" alt="">Tern</a>
+    <div class="links">
+      <a href="#features">Features</a><a href="#tour">Tour</a><a href="#install">Install</a>
+      <a href="https://github.com/ray0189/tern-source">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <img class="logo" src="assets/icon.png" alt="Tern icon">
+    <h1>Browse light. <span>Browse private.</span></h1>
+    <p class="lede">Tern is a fast, private web browser written in Rust on the Servo engine. Ads and trackers are blocked natively, every site runs in its own process, and video is decoded on the GPU.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/ray0189/tern-source/releases/latest">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
+        Download for macOS
+      </a>
+      <a class="btn ghost" href="https://github.com/ray0189/tern-source">View source</a>
+    </div>
+    <div class="meta">v0.1.0 · Apple Silicon · macOS 13 or later · 80 MB DMG</div>
+    <div class="shot"><img src="assets/shield-dark.jpg" alt="Tern showing the Guardian with 13 trackers blocked" loading="eager"></div>
+
+    <div class="stats">
+      <div class="stat"><b>0.2%</b><span>CPU when idle on a static page</span></div>
+      <div class="stat"><b>~5 ms</b><span>to load 140,000 blocking rules</span></div>
+      <div class="stat"><b>130 ms</b><span>to first frame (warm start)</span></div>
+      <div class="stat"><b>44%</b><span>CPU for 4K60 HEVC with zero-copy GPU video (single-process mode)</span></div>
+    </div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Everything a browser needs, nothing it doesn't</h2>
+    <p class="sub">No Chromium inside. Tern pairs Mozilla-born Servo with native Rust components, all open source.</p>
+    <div class="grid">
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 20 6v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5" stroke-linecap="round"/></svg></div>
+        <h3>Shield</h3><p>Native ad and tracker blocking with adblock-rust, plus Standard and Aggressive levels, per-site controls, cosmetic filtering, a popup blocker and a real-time dashboard.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="7" rx="2"/><rect x="13" y="4" width="8" height="7" rx="2"/><rect x="3" y="13" width="8" height="7" rx="2"/><rect x="13" y="13" width="8" height="7" rx="2"/></svg></div>
+        <h3>Process isolation</h3><p>Each site runs in its own content process. A crashed or misbehaving page can't take the browser down, and the tab recovers on reload.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M7 4.5v15L19 12z"/></svg></div>
+        <h3>GPU media</h3><p>VideoToolbox hardware decoding for H.264, HEVC and VP9, dav1d for AV1, HDR10/HLG tone mapping, and a live stats drawer that shows which decoder is in use.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 9h18M8 5v4"/></svg></div>
+        <h3>Workspaces</h3><p>Separate sets of tabs, each with its own colour, plus a native start page, session restore and background tabs that unload themselves to save memory.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14"/></svg></div>
+        <h3>Downloads</h3><p>A download manager with resume, original-site cookies, safe file naming and "Show in Finder".</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 10c3-1 6-1.5 10-1.5S19 9 22 10l-1.5 4.5c-1.5 1.5-3.5 2-5 1.2L12 14l-3.5 1.7c-1.5.8-3.5.3-5-1.2z"/></svg></div>
+        <h3>Private windows</h3><p>A separate process with an in-memory profile. History, cookies, cache and site data never touch the disk.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="tour">
+  <div class="wrap">
+    <h2>A closer look</h2>
+    <p class="sub">Real screenshots from an Apple M1.</p>
+    <div class="gallery">
+      <figure class="tall"><img src="assets/settings-workspaces.jpg" alt="Settings drawer with workspaces" loading="lazy"><figcaption>Dark theme, a second workspace and the Settings drawer.</figcaption></figure>
+      <figure><img src="assets/shield-dashboard.jpg" alt="Shield dashboard" loading="lazy"><figcaption>The Shield dashboard: blocked domains, block rate and per-site controls.</figcaption></figure>
+      <figure><img src="assets/media-drawer.jpg" alt="Media drawer" loading="lazy"><figcaption>The Media drawer during 4K VP9 playback on the hardware decoder.</figcaption></figure>
+      <figure class="tall"><img src="assets/tern-player-4k-hevc.jpg" alt="Tern Player" loading="lazy"><figcaption>Tern Player plays local files on the GPU (4K HEVC at 28% CPU).</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Install in a minute</h2>
+    <p class="sub">The DMG is self-contained, so there's nothing else to install.</p>
+    <div class="steps">
+      <div class="step"><h3>Download</h3><p>Get <code>Tern-0.1.0-macOS-arm64.dmg</code> from the latest release.</p></div>
+      <div class="step"><h3>Drag to Applications</h3><p>Open the DMG and drag <b>Tern</b> onto the Applications folder.</p></div>
+      <div class="step"><h3>First launch</h3><p>Right-click <b>Tern</b> in Applications, then choose <b>Open</b>. You only need to do this once.</p></div>
+    </div>
+    <div class="note">Tern is open source and is not yet notarised by Apple, which is why the first launch needs the right-click → Open step. Known limitations: no MSE streaming yet (YouTube-style players), and 4K video in the default multiprocess mode currently runs at about 48 fps. Details are in the release notes.</div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Tern · MPL-2.0 · Built with Servo, adblock-rust, GStreamer and egui</span>
+    <span>Not affiliated with Mozilla, Brave or the Servo project.</span>
+  </div>
+</footer>
+</body>
+</html>

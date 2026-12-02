@@ -1,0 +1,202 @@
+tern: multiprocess (content in child processes, NOT sandboxed)
+tern: GL (zero-copy) video needs --single-process; using shared-memory video
+tern: media backend GStreamer GStreamer 1.28.9 (telemetry on)
+tern: shield ready in 0 ms (cache: false, 89 rule lines)
+tern: window + engine up in 106 ms
+tern: first frame after 175 ms
+tern-script [    68 ms]: go http://127.0.0.1:8790/
+tern-script [    71 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/') === 0 && document.readyState === 'complete'
+UNSUPPORTED (log once): POSSIBLE ISSUE: unit 1 GLD_TEXTURE_INDEX_2D is unloadable and bound to sampler type (Float) - using zero texture because texture unloadable
+tern-script [   330 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['load.basic'] = await (async () => { return document.getElementById('h').textContent; })(); } catch (e) { window.__r['load.basic'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [   330 ms]: waitfor 15 window.__r !== undefined && ('load.basic' in window.__r)
+tern-script [   431 ms]: eval 'E2E\tload.basic\t' + JSON.stringify(window.__r && ('load.basic' in window.__r) ? window.__r['load.basic'] : '__NO_RESULT__')
+tern-script [   431 ms]: go http://127.0.0.1:8790/set-cookies
+tern-script [   431 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/set-cookies') === 0 && document.readyState === 'complete'
+tern-eval: E2E	load.basic	"home"
+tern-script [   652 ms]: go http://127.0.0.1:8790/
+tern-script [   652 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/') === 0 && document.readyState === 'complete'
+tern-script [   804 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['cookies.document_cookie'] = await (async () => { return document.cookie.split('; ').sort().join(';'); })(); } catch (e) { window.__r['cookies.document_cookie'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [   804 ms]: waitfor 15 window.__r !== undefined && ('cookies.document_cookie' in window.__r)
+tern-script [   905 ms]: eval 'E2E\tcookies.document_cookie\t' + JSON.stringify(window.__r && ('cookies.document_cookie' in window.__r) ? window.__r['cookies.document_cookie'] : '__NO_RESULT__')
+tern-script [   905 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['cookies.httponly_sent'] = await (async () => { const r = await fetch('/cookies'); return (await r.json()).cookie.split('; ').sort().join(';'); })(); } catch (e) { window.__r['cookies.httponly_sent'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [   905 ms]: waitfor 15 window.__r !== undefined && ('cookies.httponly_sent' in window.__r)
+tern-eval: E2E	cookies.document_cookie	"laxc=1;persist=1;session=1;strictc=1"
+tern-script [  1109 ms]: eval 'E2E\tcookies.httponly_sent\t' + JSON.stringify(window.__r && ('cookies.httponly_sent' in window.__r) ? window.__r['cookies.httponly_sent'] : '__NO_RESULT__')
+tern-script [  1109 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['cookies.cross_site_samesite'] = await (async () => { const r = await fetch('http://localhost:8791/cookies', {credentials: 'include'}); return (await r.json()).cookie; })(); } catch (e) { window.__r['cookies.cross_site_samesite'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  1109 ms]: waitfor 15 window.__r !== undefined && ('cookies.cross_site_samesite' in window.__r)
+tern-eval: E2E	cookies.httponly_sent	"httponly=1;laxc=1;persist=1;session=1;strictc=1"
+tern-script [  1312 ms]: eval 'E2E\tcookies.cross_site_samesite\t' + JSON.stringify(window.__r && ('cookies.cross_site_samesite' in window.__r) ? window.__r['cookies.cross_site_samesite'] : '__NO_RESULT__')
+tern-script [  1312 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['storage.write'] = await (async () => { localStorage.setItem('k', 'v1'); sessionStorage.setItem('s', 'v2'); if (!self.indexedDB) return 'local+session (no indexedDB)'; const db = await new Promise((ok, err) => { const q = indexedDB.open('e2e', 1); q.onupgradeneeded = () => q.result.createObjectStore('s'); q.onsuccess = () => ok(q.result); q.onerror = () => err(q.error); }); await new Promise((ok, err) => { const t = db.transaction('s', 'readwrite'); t.objectStore('s').put('idb-v', 'k'); t.oncomplete = ok; t.onerror = () => err(t.error); }); return 'local+session+idb'; })(); } catch (e) { window.__r['storage.write'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  1312 ms]: waitfor 15 window.__r !== undefined && ('storage.write' in window.__r)
+tern-eval: E2E	cookies.cross_site_samesite	""
+tern-script [  1515 ms]: eval 'E2E\tstorage.write\t' + JSON.stringify(window.__r && ('storage.write' in window.__r) ? window.__r['storage.write'] : '__NO_RESULT__')
+tern-script [  1515 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.gzip'] = await (async () => { const t = await (await fetch('/gzip')).text(); return t.length + ':' + t.slice(0, 8); })(); } catch (e) { window.__r['net.gzip'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  1515 ms]: waitfor 15 window.__r !== undefined && ('net.gzip' in window.__r)
+tern-eval: E2E	storage.write	"local+session+idb"
+tern-script [  1717 ms]: eval 'E2E\tnet.gzip\t' + JSON.stringify(window.__r && ('net.gzip' in window.__r) ? window.__r['net.gzip'] : '__NO_RESULT__')
+tern-script [  1717 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.deflate'] = await (async () => { const t = await (await fetch('/deflate')).text(); return t.length + ':' + t.slice(0, 11); })(); } catch (e) { window.__r['net.deflate'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  1717 ms]: waitfor 15 window.__r !== undefined && ('net.deflate' in window.__r)
+tern-eval: E2E	net.gzip	"8000:gzip-ok "
+tern-script [  1918 ms]: eval 'E2E\tnet.deflate\t' + JSON.stringify(window.__r && ('net.deflate' in window.__r) ? window.__r['net.deflate'] : '__NO_RESULT__')
+tern-script [  1918 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.redirect_301'] = await (async () => { const r = await fetch('/redirect/301?n=3'); return r.redirected + ' ' + new URL(r.url).pathname + ' ' + r.status; })(); } catch (e) { window.__r['net.redirect_301'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  1918 ms]: waitfor 15 window.__r !== undefined && ('net.redirect_301' in window.__r)
+tern-eval: E2E	net.deflate	"11000:deflate-ok "
+tern-script [  2154 ms]: eval 'E2E\tnet.redirect_301\t' + JSON.stringify(window.__r && ('net.redirect_301' in window.__r) ? window.__r['net.redirect_301'] : '__NO_RESULT__')
+tern-script [  2154 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.redirect_302'] = await (async () => { const r = await fetch('/redirect/302?n=3'); return r.redirected + ' ' + new URL(r.url).pathname + ' ' + r.status; })(); } catch (e) { window.__r['net.redirect_302'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  2154 ms]: waitfor 15 window.__r !== undefined && ('net.redirect_302' in window.__r)
+tern-eval: E2E	net.redirect_301	"true /landed 200"
+tern-script [  2387 ms]: eval 'E2E\tnet.redirect_302\t' + JSON.stringify(window.__r && ('net.redirect_302' in window.__r) ? window.__r['net.redirect_302'] : '__NO_RESULT__')
+tern-script [  2387 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.redirect_303'] = await (async () => { const r = await fetch('/redirect/303?n=3'); return r.redirected + ' ' + new URL(r.url).pathname + ' ' + r.status; })(); } catch (e) { window.__r['net.redirect_303'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  2387 ms]: waitfor 15 window.__r !== undefined && ('net.redirect_303' in window.__r)
+tern-eval: E2E	net.redirect_302	"true /landed 200"
+tern-script [  2623 ms]: eval 'E2E\tnet.redirect_303\t' + JSON.stringify(window.__r && ('net.redirect_303' in window.__r) ? window.__r['net.redirect_303'] : '__NO_RESULT__')
+tern-script [  2623 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.redirect_307'] = await (async () => { const r = await fetch('/redirect/307?n=3'); return r.redirected + ' ' + new URL(r.url).pathname + ' ' + r.status; })(); } catch (e) { window.__r['net.redirect_307'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  2623 ms]: waitfor 15 window.__r !== undefined && ('net.redirect_307' in window.__r)
+tern-eval: E2E	net.redirect_303	"true /landed 200"
+tern-script [  2852 ms]: eval 'E2E\tnet.redirect_307\t' + JSON.stringify(window.__r && ('net.redirect_307' in window.__r) ? window.__r['net.redirect_307'] : '__NO_RESULT__')
+tern-script [  2852 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.redirect_308'] = await (async () => { const r = await fetch('/redirect/308?n=3'); return r.redirected + ' ' + new URL(r.url).pathname + ' ' + r.status; })(); } catch (e) { window.__r['net.redirect_308'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  2852 ms]: waitfor 15 window.__r !== undefined && ('net.redirect_308' in window.__r)
+tern-eval: E2E	net.redirect_307	"true /landed 200"
+tern-script [  3088 ms]: eval 'E2E\tnet.redirect_308\t' + JSON.stringify(window.__r && ('net.redirect_308' in window.__r) ? window.__r['net.redirect_308'] : '__NO_RESULT__')
+tern-script [  3088 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.redirect_loop_fails'] = await (async () => { await fetch('/redirect-loop'); return 'resolved'; })(); } catch (e) { window.__r['net.redirect_loop_fails'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  3088 ms]: waitfor 30 window.__r !== undefined && ('net.redirect_loop_fails' in window.__r)
+tern-eval: E2E	net.redirect_308	"true /landed 200"
+tern-script [  3606 ms]: eval 'E2E\tnet.redirect_loop_fails\t' + JSON.stringify(window.__r && ('net.redirect_loop_fails' in window.__r) ? window.__r['net.redirect_loop_fails'] : '__NO_RESULT__')
+tern-script [  3606 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.post_303_becomes_get'] = await (async () => { const r = await fetch('/redirect/303', {method: 'POST', body: 'abc'}); return await r.text(); })(); } catch (e) { window.__r['net.post_303_becomes_get'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  3606 ms]: waitfor 15 window.__r !== undefined && ('net.post_303_becomes_get' in window.__r)
+tern-eval: E2E	net.redirect_loop_fails	"EXC TypeError: Network error: Too many redirects"
+tern-script [  3808 ms]: eval 'E2E\tnet.post_303_becomes_get\t' + JSON.stringify(window.__r && ('net.post_303_becomes_get' in window.__r) ? window.__r['net.post_303_becomes_get'] : '__NO_RESULT__')
+tern-script [  3808 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.post_307_keeps_post'] = await (async () => { const r = await fetch('/redirect/307', {method: 'POST', body: 'abc'}); return await r.text(); })(); } catch (e) { window.__r['net.post_307_keeps_post'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  3808 ms]: waitfor 15 window.__r !== undefined && ('net.post_307_keeps_post' in window.__r)
+tern-eval: E2E	net.post_303_becomes_get	"<!doctype html><meta charset=utf-8><title>e2e</title><body><pre id=out>GET 0</pre></body>"
+tern-script [  4010 ms]: eval 'E2E\tnet.post_307_keeps_post\t' + JSON.stringify(window.__r && ('net.post_307_keeps_post' in window.__r) ? window.__r['net.post_307_keeps_post'] : '__NO_RESULT__')
+tern-script [  4010 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.streaming'] = await (async () => { const t0 = performance.now(); const r = await fetch('/stream'); const rd = r.body.getReader(); let first = null, text = ''; for (;;) { const {done, value} = await rd.read(); if (done) break; if (first === null) first = performance.now() - t0; text += new TextDecoder().decode(value); } return {first: Math.round(first), total: Math.round(performance.now() - t0), text}; })(); } catch (e) { window.__r['net.streaming'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  4010 ms]: waitfor 15 window.__r !== undefined && ('net.streaming' in window.__r)
+tern-eval: E2E	net.post_307_keeps_post	"<!doctype html><meta charset=utf-8><title>e2e</title><body><pre id=out>POST 3</pre></body>"
+tern-script [  5733 ms]: eval 'E2E\tnet.streaming\t' + JSON.stringify(window.__r && ('net.streaming' in window.__r) ? window.__r['net.streaming'] : '__NO_RESULT__')
+tern-script [  5733 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.event_source'] = await (async () => { return await new Promise((ok) => { const got = []; const es = new EventSource('/sse'); es.onmessage = e => { got.push(e.data); if (got.length === 3) { es.close(); ok(got.join(',')); } }; setTimeout(() => { es.close(); ok('timeout:' + got.join(',')); }, 8000); }); })(); } catch (e) { window.__r['net.event_source'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  5733 ms]: waitfor 15 window.__r !== undefined && ('net.event_source' in window.__r)
+tern-eval: E2E	net.streaming	{"first":10,"total":1533,"text":"chunk0;chunk1;chunk2;chunk3;chunk4;"}
+tern-script [  6342 ms]: eval 'E2E\tnet.event_source\t' + JSON.stringify(window.__r && ('net.event_source' in window.__r) ? window.__r['net.event_source'] : '__NO_RESULT__')
+tern-script [  6342 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.abort'] = await (async () => { const c = new AbortController(); const t0 = performance.now(); setTimeout(() => c.abort(), 200); try { await fetch('/slow?s=5', {signal: c.signal}); return 'not aborted'; } catch (e) { return e.name + ' ' + (performance.now() - t0 < 2000); } })(); } catch (e) { window.__r['net.abort'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  6342 ms]: waitfor 15 window.__r !== undefined && ('net.abort' in window.__r)
+tern-eval: E2E	net.event_source	"msg0,msg1,msg2"
+tern-script [  6750 ms]: eval 'E2E\tnet.abort\t' + JSON.stringify(window.__r && ('net.abort' in window.__r) ? window.__r['net.abort'] : '__NO_RESULT__')
+tern-script [  6750 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.cors_preflight'] = await (async () => { const r = await fetch('http://localhost:8791/cors', {method: 'PUT', headers: {'x-tern-test': 'yes', 'content-type': 'application/json'}, body: '{}'}); return (await r.json()).hdr; })(); } catch (e) { window.__r['net.cors_preflight'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  6750 ms]: waitfor 15 window.__r !== undefined && ('net.cors_preflight' in window.__r)
+tern-eval: E2E	net.abort	"AbortError true"
+tern-script [  6954 ms]: eval 'E2E\tnet.cors_preflight\t' + JSON.stringify(window.__r && ('net.cors_preflight' in window.__r) ? window.__r['net.cors_preflight'] : '__NO_RESULT__')
+tern-script [  6954 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.cors_blocks_unshared'] = await (async () => { await fetch('http://localhost:8791/'); return 'readable'; })(); } catch (e) { window.__r['net.cors_blocks_unshared'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  6954 ms]: waitfor 15 window.__r !== undefined && ('net.cors_blocks_unshared' in window.__r)
+tern-eval: E2E	net.cors_preflight	"yes"
+tern-script [  7157 ms]: eval 'E2E\tnet.cors_blocks_unshared\t' + JSON.stringify(window.__r && ('net.cors_blocks_unshared' in window.__r) ? window.__r['net.cors_blocks_unshared'] : '__NO_RESULT__')
+tern-script [  7157 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.http_auth_401'] = await (async () => { const r = await fetch('/auth'); return r.status; })(); } catch (e) { window.__r['net.http_auth_401'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  7157 ms]: waitfor 15 window.__r !== undefined && ('net.http_auth_401' in window.__r)
+tern-eval: E2E	net.cors_blocks_unshared	"EXC TypeError: Network error: CORS check failed"
+tern-script [  7360 ms]: eval 'E2E\tnet.http_auth_401\t' + JSON.stringify(window.__r && ('net.http_auth_401' in window.__r) ? window.__r['net.http_auth_401'] : '__NO_RESULT__')
+tern-script [  7360 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['net.websocket'] = await (async () => { return await new Promise((ok) => { const ws = new WebSocket('ws://localhost:8888/echo'); ws.onopen = () => ws.send('hi'); ws.onmessage = e => { ws.close(); ok(String(e.data)); }; ws.onerror = () => ok('error'); setTimeout(() => ok('timeout'), 8000); }); })(); } catch (e) { window.__r['net.websocket'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  7360 ms]: waitfor 15 window.__r !== undefined && ('net.websocket' in window.__r)
+tern-eval: E2E	net.http_auth_401	401
+tern-script [  7562 ms]: eval 'E2E\tnet.websocket\t' + JSON.stringify(window.__r && ('net.websocket' in window.__r) ? window.__r['net.websocket'] : '__NO_RESULT__')
+tern-script [  7562 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['security.untrusted_cert_rejected'] = await (async () => { await fetch('https://localhost:8443/resources/testharness.js', {mode: 'no-cors'}); return 'loaded'; })(); } catch (e) { window.__r['security.untrusted_cert_rejected'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  7562 ms]: waitfor 15 window.__r !== undefined && ('security.untrusted_cert_rejected' in window.__r)
+tern-eval: E2E	net.websocket	"hi"
+[2026-11-24T20:51:29Z ERROR rustls_platform_verifier::verification::apple] failed to verify TLS certificate: invalid peer certificate: UnknownIssuer
+tern-script [  7766 ms]: eval 'E2E\tsecurity.untrusted_cert_rejected\t' + JSON.stringify(window.__r && ('security.untrusted_cert_rejected' in window.__r) ? window.__r['security.untrusted_cert_rejected'] : '__NO_RESULT__')
+tern-script [  7766 ms]: go http://127.0.0.1:8790/form
+tern-script [  7766 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/form') === 0 && document.readyState === 'complete'
+tern-eval: E2E	security.untrusted_cert_rejected	"EXC TypeError: Network error: SSL validation error: client error (Connect)"
+tern-script [  7970 ms]: js document.getElementById('f1').submit()
+tern-script [  7970 ms]: waitfor 15 location.pathname === '/echo' && document.getElementById('out') !== null
+tern-script [  8204 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['forms.urlencoded'] = await (async () => { return JSON.parse(document.getElementById('out').textContent); })(); } catch (e) { window.__r['forms.urlencoded'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  8204 ms]: waitfor 15 window.__r !== undefined && ('forms.urlencoded' in window.__r)
+tern-script [  8304 ms]: eval 'E2E\tforms.urlencoded\t' + JSON.stringify(window.__r && ('forms.urlencoded' in window.__r) ? window.__r['forms.urlencoded'] : '__NO_RESULT__')
+tern-script [  8304 ms]: go http://127.0.0.1:8790/form
+tern-script [  8304 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/form') === 0 && document.readyState === 'complete'
+tern-eval: E2E	forms.urlencoded	{"method":"POST","ctype":"application/x-www-form-urlencoded","len":28,"body":"a=hello+world&b=%C3%BC%26%3D"}
+tern-script [  8535 ms]: js document.getElementById('file').click()
+tern-script [  8535 ms]: waitfor 10 document.getElementById('file').files.length === 1
+tern-script [  8788 ms]: js document.getElementById('f2').submit()
+tern-script [  8788 ms]: waitfor 15 location.pathname === '/echo' && document.getElementById('out') !== null
+tern-script [  9019 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['forms.file_upload'] = await (async () => { return JSON.parse(document.getElementById('out').textContent); })(); } catch (e) { window.__r['forms.file_upload'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  9019 ms]: waitfor 15 window.__r !== undefined && ('forms.file_upload' in window.__r)
+tern-script [  9119 ms]: eval 'E2E\tforms.file_upload\t' + JSON.stringify(window.__r && ('forms.file_upload' in window.__r) ? window.__r['forms.file_upload'] : '__NO_RESULT__')
+tern-script [  9119 ms]: go http://127.0.0.1:8790/csp
+tern-script [  9119 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/csp') === 0 && document.readyState === 'complete'
+tern-eval: E2E	forms.file_upload	{"method":"POST","ctype":"multipart/form-data; boundary=---------------------------6064947971357508806","len":315,"body":"-----------------------------6064947971357508806\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\nx\r\n-----------------------------6064947971357508806\r\nContent-Disposition: form-data; name=\"up\"; filename=\"upload.txt\"\r\nContent-Type: text/plain\r\n\r\nTERN-UPLOAD-CONTENT\n\r\n-----------------------------6064947971357508806--\r\n"}
+tern-script [  9351 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['page.csp'] = await (async () => { return String(window.inline_ran) + ' ' + String(window.external_ran); })(); } catch (e) { window.__r['page.csp'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  9351 ms]: waitfor 15 window.__r !== undefined && ('page.csp' in window.__r)
+tern-script [  9503 ms]: eval 'E2E\tpage.csp\t' + JSON.stringify(window.__r && ('page.csp' in window.__r) ? window.__r['page.csp'] : '__NO_RESULT__')
+tern-script [  9503 ms]: go http://127.0.0.1:8790/
+tern-script [  9503 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/') === 0 && document.readyState === 'complete'
+tern-eval: E2E	page.csp	"undefined true"
+tern-script [  9618 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['page.worker'] = await (async () => { return await new Promise((ok) => { const w = new Worker('/worker.js'); w.onmessage = e => ok(e.data); w.onerror = e => ok('error ' + e.message); w.postMessage(21); setTimeout(() => ok('timeout'), 5000); }); })(); } catch (e) { window.__r['page.worker'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  9618 ms]: waitfor 15 window.__r !== undefined && ('page.worker' in window.__r)
+tern-script [  9821 ms]: eval 'E2E\tpage.worker\t' + JSON.stringify(window.__r && ('page.worker' in window.__r) ? window.__r['page.worker'] : '__NO_RESULT__')
+tern-script [  9821 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['page.webcrypto'] = await (async () => { if (!crypto.subtle) return 'no crypto.subtle'; const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('abc')); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16); })(); } catch (e) { window.__r['page.webcrypto'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [  9821 ms]: waitfor 15 window.__r !== undefined && ('page.webcrypto' in window.__r)
+tern-eval: E2E	page.worker	42
+tern-script [ 10051 ms]: eval 'E2E\tpage.webcrypto\t' + JSON.stringify(window.__r && ('page.webcrypto' in window.__r) ? window.__r['page.webcrypto'] : '__NO_RESULT__')
+tern-script [ 10051 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['page.webgl'] = await (async () => { const c = document.createElement('canvas'); const gl = c.getContext('webgl'); const gl2 = document.createElement('canvas').getContext('webgl2'); return (gl ? 'webgl' : 'no-webgl') + ' ' + (gl2 ? 'webgl2' : 'no-webgl2'); })(); } catch (e) { window.__r['page.webgl'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [ 10051 ms]: waitfor 15 window.__r !== undefined && ('page.webgl' in window.__r)
+tern-eval: E2E	page.webcrypto	"ba7816bf8f01cfea"
+tern-script [ 10152 ms]: eval 'E2E\tpage.webgl\t' + JSON.stringify(window.__r && ('page.webgl' in window.__r) ? window.__r['page.webgl'] : '__NO_RESULT__')
+tern-script [ 10152 ms]: go http://127.0.0.1:8790/
+tern-script [ 10152 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/') === 0 && document.readyState === 'complete'
+tern-eval: E2E	page.webgl	"webgl no-webgl2"
+tern-script [ 10268 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['page.history'] = await (async () => { history.pushState({n: 1}, '', '/pushed'); const p = new Promise(ok => addEventListener('popstate', e => ok(location.pathname + ' ' + JSON.stringify(e.state)), {once: true})); history.back(); return await p; })(); } catch (e) { window.__r['page.history'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [ 10268 ms]: waitfor 15 window.__r !== undefined && ('page.history' in window.__r)
+tern-script [ 10489 ms]: eval 'E2E\tpage.history\t' + JSON.stringify(window.__r && ('page.history' in window.__r) ? window.__r['page.history'] : '__NO_RESULT__')
+tern-script [ 10489 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['page.intersection_observer'] = await (async () => { if (!self.IntersectionObserver) return 'missing'; return await new Promise(ok => { const d = document.createElement('div'); d.style.height = '10px'; document.body.appendChild(d); new IntersectionObserver(es => ok(es[0].isIntersecting)).observe(d); setTimeout(() => ok('timeout'), 3000); }); })(); } catch (e) { window.__r['page.intersection_observer'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [ 10489 ms]: waitfor 15 window.__r !== undefined && ('page.intersection_observer' in window.__r)
+tern-eval: E2E	page.history	"/ null"
+tern-script [ 10692 ms]: eval 'E2E\tpage.intersection_observer\t' + JSON.stringify(window.__r && ('page.intersection_observer' in window.__r) ? window.__r['page.intersection_observer'] : '__NO_RESULT__')
+tern-script [ 10692 ms]: go http://127.0.0.1:8790/close-me
+tern-script [ 10692 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/close-me') === 0 && document.readyState === 'complete'
+tern-eval: E2E	page.intersection_observer	true
+tern-script [ 10921 ms]: js window.close()
+tern-script [ 10921 ms]: wait 1
+tern-script [ 11923 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['page.window_close_ignored_for_user_tab'] = await (async () => { return location.pathname; })(); } catch (e) { window.__r['page.window_close_ignored_for_user_tab'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [ 11923 ms]: waitfor 15 window.__r !== undefined && ('page.window_close_ignored_for_user_tab' in window.__r)
+tern-script [ 12025 ms]: eval 'E2E\tpage.window_close_ignored_for_user_tab\t' + JSON.stringify(window.__r && ('page.window_close_ignored_for_user_tab' in window.__r) ? window.__r['page.window_close_ignored_for_user_tab'] : '__NO_RESULT__')
+tern-script [ 12025 ms]: go http://127.0.0.1:8790/opener
+tern-script [ 12025 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/opener') === 0 && document.readyState === 'complete'
+tern-eval: E2E	page.window_close_ignored_for_user_tab	"/close-me"
+tern-script [ 12254 ms]: js window.open('/landed')
+tern-script [ 12254 ms]: wait 1.5
+tern-script [ 13769 ms]: report /var/folders/zq/9h81szqj2lzgrsftrzwkfgkc0000gn/T/tmpk9d9y__2.json
+tern-script [ 13786 ms]: click #open
+tern-script [ 13903 ms]: wait 2
+tern-script [ 15905 ms]: report /var/folders/zq/9h81szqj2lzgrsftrzwkfgkc0000gn/T/tmpufbrzgz9.json
+tern-script [ 15916 ms]: click #b
+tern-script [ 16000 ms]: wait 1.5
+tern-script [ 17502 ms]: report /var/folders/zq/9h81szqj2lzgrsftrzwkfgkc0000gn/T/tmp6_713phd.json
+tern-script [ 17515 ms]: go http://127.0.0.1:8790/opener
+tern-script [ 17515 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/opener') === 0 && document.readyState === 'complete'
+tern-script [ 17637 ms]: click #fs
+tern-script [ 17704 ms]: waitfor 5 window.fsok !== undefined
+tern-script [ 17985 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['page.fullscreen_api'] = await (async () => { const r = [window.fsok, !!document.fullscreenElement]; await document.exitFullscreen(); return r; })(); } catch (e) { window.__r['page.fullscreen_api'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [ 17985 ms]: waitfor 15 window.__r !== undefined && ('page.fullscreen_api' in window.__r)
+tern-script [ 18238 ms]: eval 'E2E\tpage.fullscreen_api\t' + JSON.stringify(window.__r && ('page.fullscreen_api' in window.__r) ? window.__r['page.fullscreen_api'] : '__NO_RESULT__')
+tern-script [ 18238 ms]: quit
+tern-eval: E2E	page.fullscreen_api	[1,true]
+
+===== restart run =====
+tern: multiprocess (content in child processes, NOT sandboxed)
+tern: GL (zero-copy) video needs --single-process; using shared-memory video
+tern: media backend GStreamer GStreamer 1.28.9 (telemetry on)
+tern: shield ready in 7 ms (cache: true, 139661 rule lines)
+tern: window + engine up in 96 ms
+tern: first frame after 136 ms
+tern-script [    39 ms]: go http://127.0.0.1:8790/
+tern-script [    39 ms]: waitfor 20 location.href.indexOf('http://127.0.0.1:8790/') === 0 && document.readyState === 'complete'
+UNSUPPORTED (log once): POSSIBLE ISSUE: unit 1 GLD_TEXTURE_INDEX_2D is unloadable and bound to sampler type (Float) - using zero texture because texture unloadable
+tern-script [   260 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['persist.cookies_after_restart'] = await (async () => { return document.cookie.split('; ').sort().join(';'); })(); } catch (e) { window.__r['persist.cookies_after_restart'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [   260 ms]: waitfor 15 window.__r !== undefined && ('persist.cookies_after_restart' in window.__r)
+tern-script [   377 ms]: eval 'E2E\tpersist.cookies_after_restart\t' + JSON.stringify(window.__r && ('persist.cookies_after_restart' in window.__r) ? window.__r['persist.cookies_after_restart'] : '__NO_RESULT__')
+tern-script [   377 ms]: js window.__r = window.__r || {}; (async () => { try { window.__r['persist.storage_after_restart'] = await (async () => { let idb = 'no-idb'; if (self.indexedDB) { const db = await new Promise((ok, err) => { const q = indexedDB.open('e2e', 1); q.onupgradeneeded = () => q.result.createObjectStore('s'); q.onsuccess = () => ok(q.result); q.onerror = () => err(q.error); }); idb = await new Promise((ok, err) => { const g = db.transaction('s').objectStore('s').get('k'); g.onsuccess = () => ok(String(g.result)); g.onerror = () => err(g.error); }); } return [localStorage.getItem('k'), String(sessionStorage.getItem('s')), idb].join(','); })(); } catch (e) { window.__r['persist.storage_after_restart'] = 'EXC ' + e.name + ': ' + e.message; } })();
+tern-script [   377 ms]: waitfor 15 window.__r !== undefined && ('persist.storage_after_restart' in window.__r)
+tern-eval: E2E	persist.cookies_after_restart	"laxc=1;persist=1;session=1;strictc=1"
+tern-script [   581 ms]: eval 'E2E\tpersist.storage_after_restart\t' + JSON.stringify(window.__r && ('persist.storage_after_restart' in window.__r) ? window.__r['persist.storage_after_restart'] : '__NO_RESULT__')
+tern-script [   581 ms]: quit
+tern-eval: E2E	persist.storage_after_restart	"v1,null,idb-v"

@@ -1,0 +1,16 @@
+[package]
+name = "tern-net-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Tests for Tern's patches to the vendored servo-net"
+
+[dependencies]
+
+[dev-dependencies]
+servo-net = "0.8.0"
+net_traits = { package = "servo-net-traits", version = "0.8.0" }
+servo_url = { package = "servo-url", version = "0.8.0" }
+# Registers Servo's baked-in resources (the public suffix list used for sites).
+servo-default-resources = "0.8.0"

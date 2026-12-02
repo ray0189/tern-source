@@ -1,0 +1,6 @@
+[
+  { "id": 1, "priority": 1, "action": { "type": "block" },
+    "condition": { "urlFilter": "ext-block-static", "resourceTypes": ["xmlhttprequest", "image", "script", "sub_frame", "other"] } },
+  { "id": 2, "priority": 2, "action": { "type": "allow" },
+    "condition": { "urlFilter": "ext-block-static-allowed", "resourceTypes": ["xmlhttprequest"] } }
+]

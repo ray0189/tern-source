@@ -1,0 +1,348 @@
+{
+ "google-search": {
+  "url": "https://www.google.com/search?q=servo+web+engine&hl=en",
+  "shield_on": {
+   "status": "PASS",
+   "check": 9,
+   "meta": {
+    "title": "servo web engine - Google Search",
+    "host": "www.google.com",
+    "text": 3457,
+    "links": 80,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "wikipedia-article": {
+  "url": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    1812,
+    true
+   ],
+   "meta": {
+    "title": "Rust (programming language) - Wikipedia",
+    "host": "en.wikipedia.org",
+    "text": 76747,
+    "links": 2036,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "wikipedia-search": {
+  "url": "https://en.wikipedia.org/w/index.php?search=Servo+(software)&title=Special:Search",
+  "shield_on": {
+   "status": "PASS",
+   "check": "Servo (software)",
+   "meta": {
+    "title": "Servo (software) - Wikipedia",
+    "host": "en.wikipedia.org",
+    "text": 8481,
+    "links": 470,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "github-repo": {
+  "url": "https://github.com/servo/servo",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    43,
+    true
+   ],
+   "meta": {
+    "title": "GitHub - servo/servo: Servo aims to empower developers with a lightweight, high-",
+    "host": "github.com",
+    "text": 5699,
+    "links": 229,
+    "scrollable": true
+   },
+   "console_errors": 5,
+   "first_errors": [
+    "Error at https://github.githubassets.com/assets/19673-41915c71a88c9d64.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined",
+    "Error at https://github.githubassets.com/assets/19673-41915c71a88c9d64.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined",
+    "Error at https://github.githubassets.com/assets/19673-41915c71a88c9d64.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined"
+   ],
+   "crashed": false
+  }
+ },
+ "hackernews": {
+  "url": "https://news.ycombinator.com/",
+  "shield_on": {
+   "status": "PASS",
+   "check": 30,
+   "meta": {
+    "title": "Hacker News",
+    "host": "news.ycombinator.com",
+    "text": 3914,
+    "links": 224,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "reddit-sub": {
+  "url": "https://www.reddit.com/r/rust/",
+  "shield_on": {
+   "status": "PASS",
+   "check": 27,
+   "meta": {
+    "title": "The Rust Programming Language",
+    "host": "www.reddit.com",
+    "text": 9438,
+    "links": 211,
+    "scrollable": true
+   },
+   "console_errors": 36,
+   "first_errors": [
+    "Unhandled promise rejection: OperationError: fetchStart hasn't been implemented. {}",
+    "Unhandled promise rejection: OperationError: fetchStart hasn't been implemented. {}",
+    "Unhandled promise rejection: (new TypeError(\"this._trackEl.animate is not a function\", \"https://www.redditstatic.com/js/concat?prefix=en-US/&chunks=-SLm4skEAY,13pyloBCKr,1WWnsjJVRJ,2tc70iPrPU,38vy86y9"
+   ],
+   "crashed": false
+  }
+ },
+ "amazon-search": {
+  "url": "https://www.amazon.com/s?k=usb+c+cable",
+  "shield_on": {
+   "status": "PASS",
+   "check": 22,
+   "meta": {
+    "title": "Amazon.com : usb c cable",
+    "host": "www.amazon.com",
+    "text": 22172,
+    "links": 673,
+    "scrollable": true
+   },
+   "console_errors": 6,
+   "first_errors": [
+    "Unhandled promise rejection: (new TypeError(\"Network error: Load cancelled\", \"\"))",
+    "Unhandled promise rejection: (new TypeError(\"Network error: Load cancelled\", \"\"))",
+    "Error logged with the Track&Report JS errors API(http://tiny/1covqr6l8/wamazindeClieUserJava): {\"m\":\"MIX C004 \",\"name\":\"Error\",\"csm\":\"v5 ueLogError stack\",\"logLevel\":\"WARN\",\"attribution\":\"[cel_widget_"
+   ],
+   "crashed": false
+  }
+ },
+ "youtube-watch": {
+  "url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+  "shield_on": {
+   "status": "FAIL",
+   "check": [
+    4,
+    0,
+    20
+   ],
+   "meta": {
+    "title": "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film - YouTube",
+    "host": "www.youtube.com",
+    "text": 2859,
+    "links": 94,
+    "scrollable": true
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.kevlar_base.en_US.LP0rdDSBWlc.2021.O/am=AAAAAAAQAABAAKQE/d=1/br=1/rs=AGKMywHzJkPNbjqJ08kBiu2aYfnLlXDqXg/m=kevlar_base_module,kevla"
+   ],
+   "crashed": false
+  }
+ },
+ "mdn-docs": {
+  "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    true,
+    90
+   ],
+   "meta": {
+    "title": "JavaScript | MDN",
+    "host": "developer.mozilla.org",
+    "text": 6761,
+    "links": 615,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "stackoverflow": {
+  "url": "https://stackoverflow.com/questions/11227809",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    true,
+    25
+   ],
+   "meta": {
+    "title": "java - Why is conditional processing of a sorted array faster than of an unsorte",
+    "host": "stackoverflow.com",
+    "text": 105693,
+    "links": 681,
+    "scrollable": true
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at :0:1 uncaught exception: undefined"
+   ],
+   "crashed": false
+  }
+ },
+ "bbc-news": {
+  "url": "https://www.bbc.com/news",
+  "shield_on": {
+   "status": "PASS",
+   "check": 66,
+   "meta": {
+    "title": "Home - BBC News",
+    "host": "www.bbc.co.uk",
+    "text": 11017,
+    "links": 286,
+    "scrollable": true
+   },
+   "console_errors": 2,
+   "first_errors": [
+    "[OPTIMIZELY] - ERROR 2026-11-24T21:50:55.676Z DatafileManager: Error fetching datafile: Request error",
+    "Error at https://nav.files.bbci.co.uk/orbit/2.0.0-502.c3ab836/js/require.min.js:1:1795 Script error for \"echo-13.8.1\""
+   ],
+   "crashed": false
+  }
+ },
+ "gmail-signin": {
+  "url": "https://mail.google.com/",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    "accounts.google.com",
+    true
+   ],
+   "meta": {
+    "title": "Gmail",
+    "host": "accounts.google.com",
+    "text": 212,
+    "links": 4,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "chatgpt": {
+  "url": "https://chatgpt.com/",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    true,
+    "ChatGPT: Chat, Work, Create & Code with AI"
+   ],
+   "meta": {
+    "title": "ChatGPT: Chat, Work, Create & Code with AI",
+    "host": "chatgpt.com",
+    "text": 611,
+    "links": 28,
+    "scrollable": true
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at :0:1 uncaught exception: undefined"
+   ],
+   "crashed": false
+  }
+ },
+ "discord-login": {
+  "url": "https://discord.com/login",
+  "shield_on": {
+   "status": "FAIL",
+   "check": false,
+   "meta": {
+    "title": "Discord",
+    "host": "discord.com",
+    "text": 0,
+    "links": 0,
+    "scrollable": false
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at https://discord.com/assets/libdiscore-wasm-fetch.5306b4c88499697d.js:1:10079 can't access property \"open\", e is undefined"
+   ],
+   "crashed": false
+  }
+ },
+ "google-maps": {
+  "url": "https://www.google.com/maps/@51.5072,-0.1276,13z?hl=en",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    3,
+    false
+   ],
+   "meta": {
+    "title": "Google Maps",
+    "host": "www.google.com",
+    "text": 292,
+    "links": 2,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "outlook-signin": {
+  "url": "https://outlook.live.com/owa/",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    "www.microsoft.com",
+    8
+   ],
+   "meta": {
+    "title": "Microsoft Outlook Personal Email and Calendar | Microsoft 365",
+    "host": "www.microsoft.com",
+    "text": 11556,
+    "links": 300,
+    "scrollable": true
+   },
+   "console_errors": 21,
+   "first_errors": [
+    "Error at https://www.microsoft.com/etc.clientlibs/onecloud/clientlibs/clientlib-onecloud-util.ACSHASHf9af4146713cc77d59a4ab6cfe87ae75.min.js:1:1 redeclaration of let OneCloudUtil",
+    "Error at https://www.microsoft.com/etc.clientlibs/onecloud/clientlibs/clientlib-localstorage.ACSHASHb884ef4864d6867bd00aa4a7a5cfb368.min.js:1:1 redeclaration of let LocalStorageUtil",
+    "Error at https://www.microsoft.com/etc.clientlibs/onecloud/clientlibs/clientlib-onecloud-util.ACSHASHf9af4146713cc77d59a4ab6cfe87ae75.min.js:1:1 redeclaration of let OneCloudUtil"
+   ],
+   "crashed": false
+  }
+ },
+ "x-login": {
+  "url": "https://x.com/i/flow/login",
+  "shield_on": {
+   "status": "FAIL",
+   "check": false,
+   "meta": {
+    "title": "X - The Everything App / X",
+    "host": "x.com",
+    "text": 224,
+    "links": 6,
+    "scrollable": false
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Error at :0:1 uncaught exception: undefined"
+   ],
+   "crashed": false
+  }
+ }
+}

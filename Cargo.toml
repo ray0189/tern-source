@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/tern-shield", "crates/tern-store", "crates/tern-media", "crates/tern-downloads", "crates/tern-mse", "crates/tern-sandbox", "crates/tern-extensions", "crates/tern-app", "crates/tern-net-tests"]
+
+[workspace.package]
+version = "0.3.0-rc.1"
+edition = "2024"
+license = "MPL-2.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = "line-tables-only"
+strip = false
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Local fix for epaint's glyph rasteriser when vello_cpu's multithreading feature is enabled
+# by Servo. See third_party/PATCHES.md.
+[patch.crates-io]
+# Security: SQLite 3.54.1 in libsqlite3-sys 0.36 (RUSTSEC-2026-0459); see third_party/libsqlite3-sys/TERN-PATCH.md.
+libsqlite3-sys = { path = "third_party/libsqlite3-sys" }
+epaint = { path = "third_party/epaint" }
+servo-media-gstreamer = { path = "third_party/servo-media-gstreamer" }
+servo-media-player = { path = "third_party/servo-media-player" }
+servo-layout = { path = "third_party/servo-layout" }
+servo-storage = { path = "third_party/servo-storage" }
+servo-storage-traits = { path = "third_party/servo-storage-traits" }
+servo-media-thread = { path = "third_party/servo-media-thread" }
+servo-webgl = { path = "third_party/servo-webgl" }
+servo-constellation = { path = "third_party/servo-constellation" }
+servo-constellation-traits = { path = "third_party/servo-constellation-traits" }
+servo-net = { path = "third_party/servo-net" }
+servo-net-traits = { path = "third_party/servo-net-traits" }
+servo-script-traits = { path = "third_party/servo-script-traits" }
+servo-script-bindings = { path = "third_party/servo-script-bindings" }
+# Downloads (and later MSE) need engine changes; see third_party/PATCHES.md.
+servo = { path = "third_party/servo" }
+servo-embedder-traits = { path = "third_party/servo-embedder-traits" }
+servo-script = { path = "third_party/servo-script" }
+# Web Animations: script-created animations and script cancel/pause of CSS animations live in
+# stylo's animation set; see third_party/PATCHES.md.
+stylo = { path = "third_party/stylo" }
+# system-ui / -apple-system / BlinkMacSystemFont use the macOS system font; see third_party/PATCHES.md.
+servo-fonts = { path = "third_party/servo-fonts" }
+# Compositor-driven opacity/transform animations (property bindings); see third_party/PATCHES.md.
+servo-paint = { path = "third_party/servo-paint" }
+servo-paint-api = { path = "third_party/servo-paint-api" }

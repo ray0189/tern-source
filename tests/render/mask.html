@@ -1,0 +1,12 @@
+<!doctype html><meta charset=utf-8><title>mask</title>
+<style>
+body { margin: 0; background: #fff; }
+/* A red 100x100 box masked by a circle SVG: only the circle may be red. */
+#m { position: absolute; left: 20px; top: 20px; width: 100px; height: 100px; background: rgb(255,0,0);
+     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Ccircle cx='10' cy='10' r='10'/%3E%3C/svg%3E");
+     -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Ccircle cx='10' cy='10' r='10'/%3E%3C/svg%3E");
+     mask-size: 100% 100%; mask-repeat: no-repeat; }
+/* Unmasked reference box. */
+#r { position: absolute; left: 160px; top: 20px; width: 100px; height: 100px; background: rgb(0,0,255); }
+</style>
+<div id=m></div><div id=r></div>

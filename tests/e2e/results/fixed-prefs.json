@@ -1,0 +1,175 @@
+{
+ "rows": [
+  {
+   "name": "load.basic",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "cookies.document_cookie",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "cookies.httponly_sent",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "cookies.cross_site_samesite",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "storage.write",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.gzip",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.deflate",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.redirect_301",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.redirect_302",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.redirect_303",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.redirect_307",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.redirect_308",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.redirect_loop_fails",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.post_303_becomes_get",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.post_307_keeps_post",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.streaming",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.event_source",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.abort",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.cors_preflight",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.cors_blocks_unshared",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.http_auth_401",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "net.websocket",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "security.untrusted_cert_rejected",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "forms.urlencoded",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "forms.file_upload",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "page.csp",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "page.worker",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "page.webcrypto",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "page.webgl",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "page.history",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "page.intersection_observer",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "page.window_close_ignored_for_user_tab",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "persist.cookies_after_restart",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "name": "persist.storage_after_restart",
+   "status": "PASS",
+   "detail": ""
+  }
+ ],
+ "sandbox": false
+}

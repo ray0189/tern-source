@@ -1,0 +1,9 @@
+/target
+/target-test
+tests/media/
+/dist/
+
+# Raw WPT results are large (hundreds of MB); summaries (*.md, *-summary.txt) are committed.
+tests/wpt/results/*.json
+tests/wpt/results/*.log
+.DS_Store

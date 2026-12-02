@@ -1,0 +1,47 @@
+{
+ "args": [
+  "--webdriver",
+  "7317",
+  "--config-dir",
+  "/var/folders/zq/9h81szqj2lzgrsftrzwkfgkc0000gn/T/servoshell-cnwv0jr1"
+ ],
+ "features": {
+  "MediaSource": "undefined",
+  "webgl2": false,
+  "Notification": "undefined",
+  "cookieStore": "undefined",
+  "credentials": "undefined",
+  "OffscreenCanvas": "undefined",
+  "permissions": "undefined",
+  "subtle": "object",
+  "clipboard": "undefined",
+  "RTCPeerConnection": "undefined",
+  "Worker": "function",
+  "PublicKeyCredential": "undefined",
+  "adoptedStyleSheets": false,
+  "webgl": true,
+  "WebAssembly": "object",
+  "requestMediaKeySystemAccess": "undefined",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:153.0) Servo/0.8.0 Firefox/153.0",
+  "structuredClone": "function",
+  "indexedDB": "undefined",
+  "getVideoPlaybackQuality": "undefined",
+  "visualViewport": "undefined",
+  "CompressionStream": "function",
+  "storage": "undefined",
+  "BroadcastChannel": "function",
+  "IntersectionObserver": "undefined",
+  "FontFace": "undefined",
+  "mediaCapabilities": "undefined",
+  "serviceWorker": "undefined",
+  "SharedWorker": "function",
+  "userActivation": "object",
+  "WebSocket": "function",
+  "ResizeObserver": "function"
+ },
+ "youtube": null,
+ "exit": null,
+ "log_tail": [
+  "UNSUPPORTED (log once): POSSIBLE ISSUE: unit 1 GLD_TEXTURE_INDEX_2D is unloadable and bound to sampler type (Float) - using zero texture because texture unloadable"
+ ]
+}

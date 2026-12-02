@@ -1,0 +1,61 @@
+diff --git a/components/script/dom/intersectionobserver/intersectionobserver.rs b/components/script/dom/intersectionobserver/intersectionobserver.rs
+index db4e47fef7226..91de52864618f 100644
+--- a/components/script/dom/intersectionobserver/intersectionobserver.rs
++++ b/components/script/dom/intersectionobserver/intersectionobserver.rs
+@@ -966,8 +966,7 @@ fn compute_the_intersection(
+ 
+                     let current_offset = frame_container
+                         .upcast::<Node>()
+-                        .padding_box(cx)
+-                        .unwrap()
++                        .padding_box(cx)?
+                         .origin
+                         .to_vector();
+                     intersection_rect.origin += current_offset;
+diff --git a/tests/wpt/meta/MANIFEST.json b/tests/wpt/meta/MANIFEST.json
+index 6f24a2d59f437..b3f2eb8c8d111 100644
+--- a/tests/wpt/meta/MANIFEST.json
++++ b/tests/wpt/meta/MANIFEST.json
+@@ -14038,6 +14038,13 @@
+     ]
+    },
+    "intersection-observer": {
++    "hidden-iframe-target-crash.html": [
++     "29b271cf861d8e31125fc2e2d8fdc07c189d6604",
++     [
++      null,
++      {}
++     ]
++    ],
+     "transformed-non-invertible-iframe-cross-origin-crash.sub.html": [
+      "96446ba03c322f1bb6e6cf144181e9f8477f25e0",
+      [
+diff --git a/tests/wpt/meta/intersection-observer/transformed-iframe-001-same-origin.html.ini b/tests/wpt/meta/intersection-observer/transformed-iframe-001-same-origin.html.ini
+index 9bace84022001..659a6373d0b67 100644
+--- a/tests/wpt/meta/intersection-observer/transformed-iframe-001-same-origin.html.ini
++++ b/tests/wpt/meta/intersection-observer/transformed-iframe-001-same-origin.html.ini
+@@ -1,2 +1,3 @@
+ [transformed-iframe-001-same-origin.html]
+-  expected: CRASH
++  [Target is initially visible]
++    expected: FAIL
+diff --git a/tests/wpt/tests/intersection-observer/hidden-iframe-target-crash.html b/tests/wpt/tests/intersection-observer/hidden-iframe-target-crash.html
+new file mode 100644
+index 0000000000000..29b271cf861d8
+--- /dev/null
++++ b/tests/wpt/tests/intersection-observer/hidden-iframe-target-crash.html
+@@ -0,0 +1,14 @@
++<!DOCTYPE html>
++<html class="test-wait">
++<link rel="help" href="https://github.com/servo/servo/issues/49561">
++<title>Don't crash when observing a target inside a hidden iframe</title>
++<iframe id="f" hidden></iframe>
++<script>
++window.addEventListener("load", () => {
++  const observer = new IntersectionObserver(() => {
++    document.documentElement.className = "";
++  });
++  observer.observe(f.contentDocument.documentElement);
++});
++</script>
++</html>

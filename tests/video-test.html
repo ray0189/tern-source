@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><title>Tern media test</title>
+<style>body{font:14px system-ui;margin:16px;background:#111;color:#eee}video{width:640px;display:block;margin:8px 0;background:#000}</style>
+<h1>Tern media test</h1>
+<p id=info>…</p>
+<video id=v autoplay muted loop playsinline></video>
+<script>
+const src = new URLSearchParams(location.search).get('src') || 'h264_1080p60.mp4';
+const v = document.getElementById('v');
+if (new URLSearchParams(location.search).get('bare')) { document.body.innerHTML = ''; document.body.style.margin = '0'; document.body.appendChild(v); v.style.cssText = 'position:absolute;left:0;top:0;width:640px;height:360px;margin:0'; }
+v.src = src;
+const types = ['video/mp4; codecs="avc1.640028"','video/mp4; codecs="hvc1.1.6.L150.B0"','video/webm; codecs="vp9"','video/webm; codecs="vp09.00.10.08"','video/mp4; codecs="hev1.1.6.L150.B0"','video/webm; codecs="av01.0.08M.08"','audio/mp4; codecs="mp4a.40.2"','audio/ogg; codecs="opus"','audio/flac'];
+const tick = () => { const info = document.getElementById('info'); if (info) info.textContent =
+  `${src} · t=${v.currentTime.toFixed(2)} · ${v.videoWidth}x${v.videoHeight} · readyState=${v.readyState} · paused=${v.paused} · error=${v.error && v.error.code} · canPlayType: ` +
+  types.map(t => t.split(';')[0].split('/')[1] + (t.includes('codecs') ? '/' + t.split('"')[1].split('.')[0] : '') + '=' + (v.canPlayType(t)||'no')).join(' ');
+  document.title = `t=${v.currentTime.toFixed(2)} ${v.videoWidth}x${v.videoHeight}`; };
+setInterval(tick, 250);
+</script>

@@ -1,0 +1,43 @@
+{
+ "browser_host": "localhost",
+ "server_host": "127.0.0.1",
+ "alternate_hosts": {
+  "alt": "127.0.0.1.nip.io"
+ },
+ "check_subdomains": false,
+ "ports": {
+  "http": [
+   8000,
+   8001
+  ],
+  "https": [
+   8443,
+   8444
+  ],
+  "http-private": [
+   8002
+  ],
+  "http-public": [
+   8003
+  ],
+  "https-private": [
+   8445
+  ],
+  "https-public": [
+   8446
+  ],
+  "ws": [
+   8888
+  ],
+  "wss": [
+   8889
+  ],
+  "h2": [
+   9000
+  ],
+  "webtransport-h3": [],
+  "websocket-h3-https": [
+   11001
+  ]
+ }
+}

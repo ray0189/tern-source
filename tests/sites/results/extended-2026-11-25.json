@@ -1,0 +1,345 @@
+{
+ "duckduckgo-search": {
+  "url": "https://duckduckgo.com/?q=servo+browser+engine",
+  "shield_on": {
+   "status": "PASS",
+   "check": 10,
+   "meta": {
+    "title": "servo browser engine at DuckDuckGo",
+    "host": "duckduckgo.com",
+    "text": 6877,
+    "links": 130,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "bing-search": {
+  "url": "https://www.bing.com/search?q=servo+web+engine",
+  "shield_on": {
+   "status": "PASS",
+   "check": 10,
+   "meta": {
+    "title": "servo web engine - Search",
+    "host": "www.bing.com",
+    "text": 2399,
+    "links": 52,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "osm-map": {
+  "url": "https://www.openstreetmap.org/#map=13/51.5072/-0.1276",
+  "shield_on": {
+   "status": "PASS",
+   "check": 24,
+   "meta": {
+    "title": "OpenStreetMap",
+    "host": "www.openstreetmap.org",
+    "text": 564,
+    "links": 42,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "excalidraw": {
+  "url": "https://excalidraw.com/",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    2,
+    true,
+    false
+   ],
+   "meta": {
+    "title": "Excalidraw Whiteboard",
+    "host": "excalidraw.com",
+    "text": 365,
+    "links": 3,
+    "scrollable": false
+   },
+   "console_errors": 3,
+   "first_errors": [
+    "Unhandled promise rejection: SyntaxError: Failed to parse font face {}",
+    "Unhandled promise rejection: SyntaxError: Failed to parse font face {}",
+    "Unhandled promise rejection: (new TypeError(\"i.check is not a function\", \"https://excalidraw.com/assets/index-BhNHrsNJ.js\", 154))"
+   ],
+   "crashed": false
+  }
+ },
+ "crates-io": {
+  "url": "https://crates.io/search?q=servo",
+  "shield_on": {
+   "status": "PASS",
+   "check": 10,
+   "meta": {
+    "title": "Search Results for 'servo' - crates.io: Rust Package Registry",
+    "host": "crates.io",
+    "text": 2339,
+    "links": 54,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "npm-package": {
+  "url": "https://www.npmjs.com/package/react",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    true,
+    true
+   ],
+   "meta": {
+    "title": "react - npm",
+    "host": "www.npmjs.com",
+    "text": 1877,
+    "links": 47,
+    "scrollable": true
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "(new SyntaxError(\"JSON.parse: unexpected character at line 1 column 1 of the JSON data\", \"\"))"
+   ],
+   "crashed": false
+  }
+ },
+ "imdb-title": {
+  "url": "https://www.imdb.com/title/tt0111161/",
+  "shield_on": {
+   "status": "PASS",
+   "check": "The Shawshank Redemption",
+   "meta": {
+    "title": "The Shawshank Redemption (1994) - IMDb",
+    "host": "www.imdb.com",
+    "text": 19142,
+    "links": 349,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "devto-feed": {
+  "url": "https://dev.to/",
+  "shield_on": {
+   "status": "PASS",
+   "check": 19,
+   "meta": {
+    "title": "DEV Community",
+    "host": "dev.to",
+    "text": 7649,
+    "links": 373,
+    "scrollable": true
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Unhandled promise rejection: (new TypeError(\"Network error: Load cancelled\", \"\"))"
+   ],
+   "crashed": false
+  }
+ },
+ "google-translate": {
+  "url": "https://translate.google.com/?sl=en&tl=fr&text=good%20morning%20friends&op=translate",
+  "shield_on": {
+   "status": "PASS",
+   "check": true,
+   "meta": {
+    "title": "Google Translate",
+    "host": "translate.google.com",
+    "text": 284,
+    "links": 21,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "tailwind-docs": {
+  "url": "https://tailwindcss.com/docs/installation",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    198,
+    6
+   ],
+   "meta": {
+    "title": "Installing Tailwind CSS with Vite - Tailwind CSS",
+    "host": "tailwindcss.com",
+    "text": 5197,
+    "links": 234,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "react-dev": {
+  "url": "https://react.dev/learn",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    "Quick Start",
+    48
+   ],
+   "meta": {
+    "title": "Quick Start \u2013 React",
+    "host": "react.dev",
+    "text": 13324,
+    "links": 127,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "apple-home": {
+  "url": "https://www.apple.com/",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    305,
+    5
+   ],
+   "meta": {
+    "title": "Apple",
+    "host": "www.apple.com",
+    "text": 6520,
+    "links": 375,
+    "scrollable": true
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "ebay-search": {
+  "url": "https://www.ebay.com/sch/i.html?_nkw=mechanical+keyboard",
+  "shield_on": {
+   "status": "PASS",
+   "check": 66,
+   "meta": {
+    "title": "Mechanical Keyboard for sale | eBay",
+    "host": "www.ebay.com",
+    "text": 22265,
+    "links": 583,
+    "scrollable": true
+   },
+   "console_errors": 3,
+   "first_errors": [
+    "Fetch error: (new TypeError(\"Network error: Load cancelled\", \"\"))",
+    "Fetch error: (new TypeError(\"Network error: Load cancelled\", \"\"))",
+    "Fetch error: (new TypeError(\"Network error: Load cancelled\", \"\"))"
+   ],
+   "crashed": false
+  }
+ },
+ "github-issues": {
+  "url": "https://github.com/servo/servo/issues",
+  "shield_on": {
+   "status": "FAIL",
+   "check": 0,
+   "meta": {
+    "title": "Issues \u00b7 servo/servo \u00b7 GitHub",
+    "host": "github.com",
+    "text": 5003,
+    "links": 127,
+    "scrollable": true
+   },
+   "console_errors": 3,
+   "first_errors": [
+    "Error at https://github.githubassets.com/assets/76260-24a0a422938692bf.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined",
+    "Error at https://github.githubassets.com/assets/76260-24a0a422938692bf.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined",
+    "Error at https://github.githubassets.com/assets/76260-24a0a422938692bf.js:285:215 can't access property Symbol.iterator, e.adoptedStyleSheets is undefined"
+   ],
+   "crashed": false
+  }
+ },
+ "hn-comments": {
+  "url": "https://news.ycombinator.com/item?id=1",
+  "shield_on": {
+   "status": "PASS",
+   "check": 3,
+   "meta": {
+    "title": "Y Combinator | Hacker News",
+    "host": "news.ycombinator.com",
+    "text": 518,
+    "links": 42,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "linkedin-login": {
+  "url": "https://www.linkedin.com/login",
+  "shield_on": {
+   "status": "FAIL",
+   "check": false,
+   "meta": {
+    "title": "LinkedIn Login, Sign in | LinkedIn",
+    "host": "www.linkedin.com",
+    "text": 513,
+    "links": 27,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": false
+  }
+ },
+ "twitch-directory": {
+  "url": "https://www.twitch.tv/directory",
+  "shield_on": {
+   "status": "PASS",
+   "check": 31,
+   "meta": {
+    "title": "All Categories - Twitch",
+    "host": "www.twitch.tv",
+    "text": 3238,
+    "links": 115,
+    "scrollable": false
+   },
+   "console_errors": 1,
+   "first_errors": [
+    "Unhandled promise rejection: (new TypeError(\"can't access property \\\"length\\\", e(...) is null\", \"https://k.twitchcdn.net/149e9513-01fa-4fb0-aad4-566afd725d1b/2d206a39-8ed7-437e-a3be-862e0f06eea3/ips.j"
+   ],
+   "crashed": false
+  }
+ },
+ "spotify-web": {
+  "url": "https://open.spotify.com/",
+  "shield_on": {
+   "status": "PASS",
+   "check": [
+    false,
+    44
+   ],
+   "meta": {
+    "title": "Spotify - Web Player: Listen to Music, Podcasts, and Audiobooks Online",
+    "host": "open.spotify.com",
+    "text": 4069,
+    "links": 354,
+    "scrollable": false
+   },
+   "console_errors": 0,
+   "first_errors": [],
+   "crashed": true
+  }
+ }
+}

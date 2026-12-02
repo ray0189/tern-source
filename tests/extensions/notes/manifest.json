@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Tern Sample Notes",
+  "version": "1.0.0",
+  "description": "Test extension: content script, chrome.storage, runtime messaging, toolbar popup.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Notes", "default_popup": "popup.html" },
+  "content_scripts": [
+    { "matches": ["http://127.0.0.1/*"], "js": ["content.js"], "css": ["content.css"], "run_at": "document_end" }
+  ]
+}

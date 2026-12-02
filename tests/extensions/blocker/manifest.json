@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Tern Sample Blocker",
+  "version": "1.0.0",
+  "description": "Test extension: declarativeNetRequest static and dynamic rules, toolbar action without popup.",
+  "permissions": ["declarativeNetRequest"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Blocker" },
+  "declarative_net_request": {
+    "rule_resources": [{ "id": "static", "enabled": true, "path": "rules.json" }]
+  }
+}

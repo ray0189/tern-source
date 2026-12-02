@@ -1,0 +1,30 @@
+Tern — third-party software notices
+====================================
+
+Tern bundles the following libraries. Each is used under its own licence.
+
+LGPL-2.1-or-later (dynamically linked, in Tern.app/Contents/Frameworks and Contents/MacOS/lib)
+- GStreamer core, gst-plugins-base, gst-plugins-good, gst-plugins-bad and gst-libav 1.28.9
+  https://gstreamer.freedesktop.org/src/
+- FFmpeg 9.0.2, built LGPL-only with all encoders, muxers, devices and network disabled
+  (no GPL or non-free components). https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
+  Build script: third_party/ffmpeg-lgpl/build.sh and build-gst-libav.sh in the Tern repository.
+- libgstmse-1.0 (GStreamer MSE library) with Tern's lock-ordering fix.
+  Modified source: third_party/gstmse in the Tern repository.
+
+Written offer for source code
+-----------------------------
+For at least three years from the date you received this copy of Tern, the Tern project will
+provide the complete corresponding source code of the LGPL libraries above (including Tern's
+modifications and the build scripts used), on request, at no charge beyond the cost of
+physically performing the distribution. Open an issue on the Tern repository
+(https://github.com/ray0189/tern-source) or contact the maintainer to request it.
+
+You may replace these libraries with modified versions: they are separate dynamic libraries
+loaded by Tern at run time.
+
+Other components
+----------------
+- Servo (MPL-2.0), https://github.com/servo/servo ; Tern's modified Servo crates are in third_party/.
+- adblock-rust (MPL-2.0), egui (MIT OR Apache-2.0), and the Rust crates listed in Cargo.lock
+  under their respective licences.

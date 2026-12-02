@@ -1,0 +1,19 @@
+[package]
+name = "tern-extensions"
+description = "Tern WebExtensions (Manifest V3): manifests, permissions, packages, storage, declarativeNetRequest."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tern-store = { path = "../tern-store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+url = "2.5"
+regex = "1"
+flate2 = "1"
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile = "3"

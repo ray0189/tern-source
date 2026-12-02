@@ -1,0 +1,17 @@
+[package]
+name = "tern-mse"
+description = "Media Source Extensions backend for Tern on GStreamer's MSE library (GstMediaSource, msesrc)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+links = "gstmse-1.0"
+
+# The C library (gst-plugins-bad, GStreamer >= 1.24) is bound by hand in src/ffi.rs:
+# gstreamer-mse 0.25 requires GStreamer >= 1.26 and, through feature unification, would raise
+# the requirement of the whole workspace above what Linux distributions ship.
+[dependencies]
+gstreamer = { version = "0.25", features = ["v1_24"] }
+gstreamer-app = "0.25"
+
+[build-dependencies]
+pkg-config = "0.3"

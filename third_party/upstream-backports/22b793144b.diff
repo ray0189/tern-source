@@ -1,0 +1,260 @@
+diff --git a/components/net/cookie.rs b/components/net/cookie.rs
+index 34dc5f8b2338e..1146063af4bf3 100644
+--- a/components/net/cookie.rs
++++ b/components/net/cookie.rs
+@@ -39,8 +39,6 @@ pub struct ServoCookie {
+     pub creation_time: SystemTime,
+     pub last_access: SystemTime,
+     pub expiry_time: Option<SystemTime>,
+-    #[serde(skip)]
+-    pub immediately_evicted: bool,
+ }
+ 
+ impl ServoCookie {
+@@ -278,7 +276,6 @@ impl ServoCookie {
+             creation_time: SystemTime::now(),
+             last_access: SystemTime::now(),
+             expiry_time,
+-            immediately_evicted: false,
+         })
+     }
+ 
+diff --git a/components/net/cookie_storage.rs b/components/net/cookie_storage.rs
+index 269ac131f036a..eda0a3877abcd 100644
+--- a/components/net/cookie_storage.rs
++++ b/components/net/cookie_storage.rs
+@@ -236,23 +236,25 @@ impl CookieStorage {
+             cookie.creation_time = old_cookie.creation_time;
+         }
+ 
+-        // https://cookiestore.spec.whatwg.org/#cookie-change
+-        // > A newly-created cookie which is immediately evicted is considered deleted.
+-        let mut changes = vec![];
++        // An already-expired cookie is never stored. Setting one is how cookies are deleted, and the
++        // existing cookie (if any) has already been removed above.
+         if is_cookie_expired(&cookie) {
+-            cookie.immediately_evicted = true;
++            // https://cookiestore.spec.whatwg.org/#cookie-change
++            // > A newly-created cookie which is immediately evicted is considered deleted.
+             // NOTE: We do not process a change if the immediately evicted cookie does not overwrite
+             // an existing cookie, as that cookie would not be observable by the browser. This
+             // mirrors the behaviour of other browsers and WPT expectations.
+             if old_cookie.is_some() {
+-                changes.push(ServoCookieChange {
+-                    cookie: cookie.clone(),
++                self.process_cookie_changes(&[ServoCookieChange {
++                    cookie,
+                     type_: CookieChangeType::Deleted,
+-                });
++                }]);
+             }
++            return;
+         }
+ 
+         // Step 12
++        let mut changes = vec![];
+         let domain = reg_host(cookie.cookie.domain().as_ref().unwrap_or(&""));
+         let cookies = self.cookies_map.entry(domain).or_default();
+ 
+@@ -287,7 +289,7 @@ impl CookieStorage {
+                 old_cookie.cookie.same_site() == cookie.cookie.same_site() &&
+                 old_cookie.expiry_time == cookie.expiry_time
+         });
+-        if !cookie.immediately_evicted && !is_identical {
++        if !is_identical {
+             changes.push(ServoCookieChange {
+                 cookie: cookie.clone(),
+                 type_: CookieChangeType::Changed,
+@@ -485,8 +487,6 @@ fn evict_expired_cookies(cookies: &mut Vec<ServoCookie>) -> Vec<ServoCookieChang
+         .extract_if(.., |c| is_cookie_expired(c))
+         // https://cookiestore.spec.whatwg.org/#cookie-change
+         // > A cookie which is otherwise evicted or removed is considered deleted.
+-        // NOTE: An immediately evicted cookie has already been processed on insertion.
+-        .filter(|c| !c.immediately_evicted)
+         .map(|cookie| ServoCookieChange {
+             cookie,
+             type_: CookieChangeType::Deleted,
+diff --git a/components/net/tests/cookie.rs b/components/net/tests/cookie.rs
+index f86786f174d3c..0d2e8919e122a 100644
+--- a/components/net/tests/cookie.rs
++++ b/components/net/tests/cookie.rs
+@@ -620,3 +620,54 @@ fn test_delete_cookie_with_name_does_not_affect_other_domains() {
+         Some("foo=bar")
+     );
+ }
++
++#[test]
++fn test_expired_cookie_removes_existing_cookie_without_being_stored() {
++    let mut storage = CookieStorage::new(5);
++    let source = CookieSource::HTTP;
++    let url = ServoUrl::parse("http://example.com/").unwrap();
++
++    add_cookie_to_storage(&mut storage, &url, "foo=bar");
++    add_cookie_to_storage(&mut storage, &url, "baz=qux");
++    add_cookie_to_storage(&mut storage, &url, "foo=bar; max-age=0");
++
++    // The existing cookie is removed right away, without waiting for expired cookies to be evicted.
++    assert_eq!(
++        storage.cookies_for_url(&url, source).as_deref(),
++        Some("baz=qux")
++    );
++}
++
++#[test]
++fn test_expired_cookie_is_not_stored() {
++    let mut storage = CookieStorage::new(5);
++    let source = CookieSource::HTTP;
++    let url = ServoUrl::parse("http://example.com/").unwrap();
++
++    add_cookie_to_storage(&mut storage, &url, "foo=bar; max-age=0");
++    add_cookie_to_storage(
++        &mut storage,
++        &url,
++        "baz=qux; expires=Sun, 18-Apr-2000 21:06:29 GMT",
++    );
++
++    assert_eq!(storage.cookies_for_url(&url, source), None);
++}
++
++#[test]
++fn test_expired_cookie_does_not_evict_cookie_when_storage_is_full() {
++    let mut storage = CookieStorage::new(5);
++    let source = CookieSource::HTTP;
++    let url = ServoUrl::parse("http://example.com/").unwrap();
++
++    for i in 1..6 {
++        add_cookie_to_storage(&mut storage, &url, &format!("extra{i}=bar"));
++    }
++    add_cookie_to_storage(&mut storage, &url, "foo=bar; max-age=0");
++
++    storage.remove_expired_cookies_for_url(&url);
++    assert_eq!(
++        storage.cookies_for_url(&url, source).as_deref(),
++        Some("extra1=bar; extra2=bar; extra3=bar; extra4=bar; extra5=bar")
++    );
++}
+diff --git a/components/net/tests/cookie_http_state.rs b/components/net/tests/cookie_http_state.rs
+index 6ca3b6f10797e..20c1902754edc 100644
+--- a/components/net/tests/cookie_http_state.rs
++++ b/components/net/tests/cookie_http_state.rs
+@@ -41,6 +41,7 @@ fn test_0001() {
+ }
+ 
+ #[test]
++#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_0002() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?0002",
+@@ -85,7 +86,6 @@ fn test_0005() {
+ }
+ 
+ #[test]
+-#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_0006() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?0006",
+@@ -1018,6 +1018,7 @@ fn test_comma0005() {
+ }
+ 
+ #[test]
++#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_comma0006() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?comma0006",
+@@ -1028,6 +1029,7 @@ fn test_comma0006() {
+ }
+ 
+ #[test]
++#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_comma0007() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?comma0007",
+@@ -1456,7 +1458,6 @@ fn test_domain0042() {
+ }
+ 
+ #[test]
+-#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_mozilla0001() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?mozilla0001",
+@@ -1467,7 +1468,6 @@ fn test_mozilla0001() {
+ }
+ 
+ #[test]
+-#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_mozilla0002() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?mozilla0002",
+@@ -1478,7 +1478,6 @@ fn test_mozilla0002() {
+ }
+ 
+ #[test]
+-#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_mozilla0003() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?mozilla0003",
+@@ -1499,7 +1498,6 @@ fn test_mozilla0004() {
+ }
+ 
+ #[test]
+-#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_mozilla0005() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?mozilla0005",
+@@ -1520,7 +1518,6 @@ fn test_mozilla0006() {
+ }
+ 
+ #[test]
+-#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_mozilla0007() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?mozilla0007",
+@@ -1541,7 +1538,6 @@ fn test_mozilla0008() {
+ }
+ 
+ #[test]
+-#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_mozilla0009() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?mozilla0009",
+@@ -1556,7 +1552,6 @@ fn test_mozilla0009() {
+ }
+ 
+ #[test]
+-#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_mozilla0010() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?mozilla0010",
+@@ -1598,7 +1593,6 @@ fn test_mozilla0012() {
+ }
+ 
+ #[test]
+-#[should_panic] // Look at cookie_http_state_utils.py if this test fails
+ fn test_mozilla0013() {
+     let r = run(
+         "http://home.example.org:8888/cookie-parser?mozilla0013",
+diff --git a/components/net/tests/cookie_http_state_utils.py b/components/net/tests/cookie_http_state_utils.py
+index 30ee99f7f86b5..6b8632a3cff2c 100644
+--- a/components/net/tests/cookie_http_state_utils.py
++++ b/components/net/tests/cookie_http_state_utils.py
+@@ -23,16 +23,10 @@
+ 
+ # Those tests should PASS. But until fixes land in servo, keep them failing
+ FAILING_TESTS = [
+-    "0003",           # Waiting for a way to clean expired cookies
+-    "0006",           # Waiting for a way to clean expired cookies
+-    "mozilla0001",    # Waiting for a way to clean expired cookies
+-    "mozilla0002",    # Waiting for a way to clean expired cookies
+-    "mozilla0003",    # Waiting for a way to clean expired cookies
+-    "mozilla0005",    # Waiting for a way to clean expired cookies
+-    "mozilla0007",    # Waiting for a way to clean expired cookies
+-    "mozilla0009",    # Waiting for a way to clean expired cookies
+-    "mozilla0010",    # Waiting for a way to clean expired cookies
+-    "mozilla0013",    # Waiting for a way to clean expired cookies
++    "0002",           # The test's expiry date is now in the past
++    "0003",           # The test's expiry date is now in the past
++    "comma0006",      # The test's expiry date is now in the past
++    "comma0007",      # The test's expiry date is now in the past
+ ]
+ 
+ 

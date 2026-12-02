@@ -1,0 +1,6 @@
+ffmpeg-*/
+ffmpeg-*.tar.xz
+gst-libav-*/
+gst-libav-*.tar.xz
+build/
+build.log
