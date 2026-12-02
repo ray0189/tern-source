@@ -7,25 +7,38 @@ A fast, private web browser written in Rust on the Servo engine. No Chromium ins
   <a href="#build--run-macos-apple-silicon">Build from source</a> ·
   <a href="site/index.html">Landing page</a>
 </p>
-<p align="center"><img src="docs/screenshots/shield-dark.png" width="860" alt="Tern blocking 13 trackers on the Guardian"></p>
+<p align="center"><img src="docs/screenshots/v03-dark.png" width="860" alt="Tern v0.3 in dark mode on GitHub"></p>
+
+<p align="center">
+  <img alt="Licence MPL-2.0" src="https://img.shields.io/badge/licence-MPL--2.0-teal">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%20(Apple%20Silicon)-lightgrey">
+  <img alt="Engine" src="https://img.shields.io/badge/engine-Servo%200.8-orange">
+  <img alt="Status" src="https://img.shields.io/badge/status-pre--release-yellow">
+</p>
+
+> **Status:** v0.3.0-rc.1, a pre-release. Tern is usable as a daily browser on most sites;
+> some (YouTube playback, DRM video) don't work yet. See [ROADMAP.md](ROADMAP.md) for what's
+> next, including the **Windows and Linux ports**: contributions welcome.
 
 | | | |
 |---|---|---|
-| **0.2%** CPU when idle | **~5 ms** to load 140k blocking rules | **130 ms** to first frame (warm) |
+| **390 MB** with one tab open | **60 FPS** scrolling and CSS animations | **~150 ms** to first frame |
 
 <table><tr>
-<td><img src="docs/screenshots/settings-workspaces.png" alt="Workspaces and settings"></td>
-<td><img src="docs/screenshots/media-drawer.png" alt="Media drawer"></td>
+<td><img src="docs/screenshots/v03-light.png" alt="Light theme"></td>
+<td><img src="docs/screenshots/shield-dark.png" alt="Shield blocking trackers"></td>
 </tr><tr>
-<td align="center">Workspaces, dark theme and Settings</td>
-<td align="center">Hardware video decoding with live stats</td>
+<td align="center">Light theme: the window takes your workspace's colour</td>
+<td align="center">Shield: built-in ad and tracker blocking</td>
 </tr></table>
 
-### Install
-Download the DMG from **Releases**, drag **Tern** into Applications, then on first launch right-click → **Open** (the app is ad-hoc signed, not notarised).
+## Install
 
+Download the DMG from **[Releases](https://github.com/ray0189/tern-source/releases)**, drag
+**Tern** into Applications, then on first launch right-click → **Open** (the app is ad-hoc
+signed, not notarised yet).
 
-A lightweight, private web browser written in Rust on the **Servo** engine. No Chromium.
+## Features
 
 * **Real rendering** via Servo 0.8 (Stylo, WebRender, SpiderMonkey).
 * **Shield**: native ad and tracker blocking with Brave's open-source `adblock-rust` engine.
@@ -112,6 +125,15 @@ TERN_TEST_SCRIPT=script.txt ./target/release/tern --profile /tmp/tern-test
 ```
 
 `TERN_PERF=1` prints frame and wake-up counts every 5 s.
+
+## Contributing
+
+Tern is a small project and help is very welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md)
+and the issues labelled **good first issue** or **help wanted**. Engine changes live in
+`third_party/` and every patch is documented in [third_party/PATCHES.md](third_party/PATCHES.md);
+fixes that belong in Servo should also go upstream.
+
+Security issues: please see [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
 ## Licence
 
