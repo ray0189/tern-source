@@ -7626,8 +7626,6 @@ dependencies = [
 [[package]]
 name = "servo-layout-api"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ba7c3c73cc25b20dbdf2f6b04a886a6dc595dc7d11c8b412200570d04f1555e"
 dependencies = [
  "accesskit 0.24.1",
  "app_units",
@@ -9359,7 +9357,7 @@ dependencies = [
 
 [[package]]
 name = "tern"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "dpi",
@@ -9394,7 +9392,7 @@ dependencies = [
 
 [[package]]
 name = "tern-downloads"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -9406,7 +9404,7 @@ dependencies = [
 
 [[package]]
 name = "tern-extensions"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "flate2",
@@ -9421,7 +9419,7 @@ dependencies = [
 
 [[package]]
 name = "tern-media"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "gstreamer",
  "gstreamer-app",
@@ -9434,7 +9432,7 @@ dependencies = [
 
 [[package]]
 name = "tern-mse"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "gstreamer",
  "gstreamer-app",
@@ -9443,7 +9441,7 @@ dependencies = [
 
 [[package]]
 name = "tern-net-tests"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "servo-default-resources",
  "servo-net",
@@ -9453,7 +9451,7 @@ dependencies = [
 
 [[package]]
 name = "tern-sandbox"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "libc",
  "tempfile",
@@ -9461,7 +9459,7 @@ dependencies = [
 
 [[package]]
 name = "tern-shield"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "adblock",
  "serde",
@@ -9472,7 +9470,7 @@ dependencies = [
 
 [[package]]
 name = "tern-store"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "rusqlite",
  "serde",

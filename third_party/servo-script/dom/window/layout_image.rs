@@ -11,6 +11,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::image_cache::{ImageCache, PendingImageId};
+use crate::dom::bindings::inheritance::Castable;
 use net_traits::request::{Destination, InternalRequest, RequestBuilder, RequestId};
 use net_traits::{FetchMetadata, FetchResponseMsg, NetworkError, ResourceFetchTiming};
 use servo_url::ServoUrl;
@@ -72,7 +73,10 @@ impl FetchResponseListener for LayoutImageContext {
             self.id,
             FetchResponseMsg::ProcessResponseEOF(request_id, response.clone(), timing.clone()),
         );
-        network_listener::submit_timing(cx, global, &self, &response, &timing);
+        // Tern patch: snapshots of inline SVGs (and other `data:` images) are not downloads.
+        if self.url.scheme() != "data" {
+            network_listener::submit_timing(cx, global, &self, &response, &timing);
+        }
         self.doc.root().finish_load(LoadType::Image(self.url), cx);
     }
 
@@ -129,5 +133,14 @@ pub(crate) fn fetch_image_for_layout(
     // if we don't make this blocking we experience a lot of flakiness in WPT tests. These
     // tests generally assume that `background-image` loads block the document load event.
     // Hence we match other browsers behavior and make all of such fetches blocking.
+    // Tern patch: new snapshots of an inline SVG that changed must not hold back the load
+    // event (a running animation would do so forever).
+    if node
+        .downcast::<crate::dom::svg::svgsvgelement::SVGSVGElement>()
+        .is_some_and(|svg| svg.tern_has_previous())
+    {
+        document.fetch_background(request, context);
+        return;
+    }
     document.fetch_blocking(LoadType::Image(url), request, context);
 }

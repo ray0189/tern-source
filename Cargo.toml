@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/tern-shield", "crates/tern-store", "crates/tern-media", "crates/tern-downloads", "crates/tern-mse", "crates/tern-sandbox", "crates/tern-extensions", "crates/tern-app", "crates/tern-net-tests"]
 
 [workspace.package]
-version = "0.3.0-rc.1"
+version = "0.3.0"
 edition = "2024"
 license = "MPL-2.0"
 
@@ -29,6 +29,7 @@ epaint = { path = "third_party/epaint" }
 servo-media-gstreamer = { path = "third_party/servo-media-gstreamer" }
 servo-media-player = { path = "third_party/servo-media-player" }
 servo-layout = { path = "third_party/servo-layout" }
+servo-layout-api = { path = "third_party/servo-layout-api" }
 servo-storage = { path = "third_party/servo-storage" }
 servo-storage-traits = { path = "third_party/servo-storage-traits" }
 servo-media-thread = { path = "third_party/servo-media-thread" }

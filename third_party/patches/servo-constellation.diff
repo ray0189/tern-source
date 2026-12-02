@@ -1,0 +1,669 @@
+# servo-constellation 0.8.0 (crates.io) -> Tern
+--- a/servo-constellation/browsingcontext.rs
++++ b/servo-constellation/browsingcontext.rs
+@@ -60,6 +60,9 @@
+     /// All the pipelines that have been presented or will be presented in
+     /// this browsing context.
+     pub pipelines: FxHashSet<PipelineId>,
++
++    /// Tern patch: the browsing context's target name, as last reported by script.
++    pub name: String,
+ }
+ 
+ impl BrowsingContext {
+@@ -85,6 +88,7 @@
+             pipeline_id,
+             parent_pipeline_id,
+             pipelines,
++            name: String::new(),
+         }
+     }
+ 
+--- a/servo-constellation/constellation.rs
++++ b/servo-constellation/constellation.rs
+@@ -163,10 +163,12 @@
+     IFrameSizeMsg, LoadData, LogEntry, MessagePortMsg, NavigationHistoryBehavior, PaintMetricEvent,
+     PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
+     ScreenshotReadinessResponse, ScriptToConstellationMessage, ScrollStateUpdate,
+-    ServiceWorkerAlgorithm, ServiceWorkerManagerFactory, ServiceWorkerManagerMsg, ServiceWorkerMsg,
++    JobError, JobResult, ServiceWorkerAlgorithm, ServiceWorkerAlgorithmResult,
++    ServiceWorkerManagerFactory, ServiceWorkerManagerMsg, ServiceWorkerMsg, WorkerGlobalScopeInit,
+     SessionHistoryTraversalRequest, StructuredSerializedData, TargetSnapshotParams,
+     TraversalDirection, UserContentManagerAction, WindowSizeType, WorkerAnimationFrameTick,
+ };
++use net_traits::service_worker::ServiceWorkerNetControl;
+ use servo_url::{Host, ImmutableOrigin, ServoUrl};
+ use storage_traits::StorageThreads;
+ use storage_traits::cache_storage::CacheStorageThreadMessage;
+@@ -338,14 +340,18 @@
+     /// from the background hang monitor.
+     background_hang_monitor_receiver: RoutedReceiver<HangAlert>,
+ 
+-    /// Receiver of messages from the service worker manager.
+-    sw_manager_receiver: RoutedReceiver<ServiceWorkerManagerMsg>,
++    /// Receiver of messages from the service worker managers (Tern: tagged with the origin of the
++    /// sending manager by a per-manager callback) and of launch requests from net.
++    sw_manager_receiver: Receiver<SwManagerRequest>,
+ 
+     /// Sender of messages from the service worker manager.
+     /// Necessary for algorithms like <https://w3c.github.io/ServiceWorker/#update-state-algorithm>,
+     /// which broadcast messages to multiple pipelines.
+-    sw_manager_sender: GenericSender<ServiceWorkerManagerMsg>,
++    sw_manager_sender: Sender<SwManagerRequest>,
+ 
++    /// Tern: net's service worker state (registration store, fetch routing).
++    service_worker_net: Option<Arc<dyn ServiceWorkerNetControl>>,
++
+     /// A factory for creating layouts. This allows customizing the kind
+     /// of layout created for a [`Constellation`] and prevents a circular crate
+     /// dependency between script and layout.
+@@ -598,8 +604,21 @@
+ 
+     /// The wake lock provider for acquiring and releasing OS-level screen wake locks.
+     pub wake_lock_provider: Box<dyn WakeLockDelegate>,
++
++    /// Tern: net's service worker state.
++    pub service_worker_net: Option<Arc<dyn ServiceWorkerNetControl>>,
+ }
+ 
++/// Tern: requests on the service worker manager channel.
++#[derive(Debug)]
++pub(crate) enum SwManagerRequest {
++    /// A message from the manager of an origin. The origin is added by the constellation's
++    /// per-manager callback, so it cannot be forged by the (unprivileged) manager.
++    FromManager(ImmutableOrigin, ServiceWorkerManagerMsg),
++    /// Net needs the manager of this origin (a navigation matched a persisted registration).
++    Launch(ImmutableOrigin),
++}
++
+ /// When we are exiting a pipeline, we can either force exiting or not. A normal exit
+ /// waits for `Paint` to update its state before exiting, and delegates layout exit to
+ /// script. A forced exit does not notify `Paint`, and exits layout without involving
+@@ -645,9 +664,13 @@
+                 let background_hang_monitor_receiver =
+                     background_hang_monitor_ipc_receiver.route_preserving_errors();
+ 
+-                let (sw_manager_sender, sw_manager_ipc_receiver) =
+-                    generic_channel::channel().expect("ipc channel failure");
+-                let sw_manager_receiver = sw_manager_ipc_receiver.route_preserving_errors();
++                let (sw_manager_sender, sw_manager_receiver) = unbounded();
++                if let Some(net) = &state.service_worker_net {
++                    let launch_sender: Sender<SwManagerRequest> = sw_manager_sender.clone();
++                    net.set_launcher(Box::new(move |origin| {
++                        let _ = launch_sender.send(SwManagerRequest::Launch(origin));
++                    }));
++                }
+ 
+                 // If we are in multiprocess mode,
+                 // a dedicated per-process hang monitor will be initialized later inside the content process.
+@@ -690,6 +713,7 @@
+                     event_loops: Default::default(),
+                     sw_manager_sender,
+                     sw_manager_receiver,
++                    service_worker_net: state.service_worker_net,
+                     namespace_receiver,
+                     namespace_ipc_sender,
+                     script_sender: script_ipc_sender,
+@@ -976,6 +1000,23 @@
+ 
+     /// Helper function for creating a pipeline
+     #[expect(clippy::too_many_arguments)]
++    /// Tern patch: the site of the top-level document above `pipeline_id` (walking up the
++    /// frame tree), for third-party cookie partitioning.
++    fn tern_top_level_site(&self, mut pipeline_id: PipelineId) -> Option<net_traits::pub_domains::Site> {
++        for _ in 0..64 {
++            let pipeline = self.pipelines.get(&pipeline_id)?;
++            match self
++                .browsing_contexts
++                .get(&pipeline.browsing_context_id)
++                .and_then(|bc| bc.parent_pipeline_id)
++            {
++                Some(parent) => pipeline_id = parent,
++                None => return Some(net_traits::pub_domains::Site::from_origin(&pipeline.url.origin())),
++            }
++        }
++        None
++    }
++
+     fn new_pipeline(
+         &mut self,
+         new_pipeline_id: PipelineId,
+@@ -988,7 +1029,7 @@
+         // here, because it will be send on an ipc channel,
+         // and ipc channels take onership of their data.
+         // https://github.com/servo/ipc-channel/issues/138
+-        load_data: LoadData,
++        mut load_data: LoadData,
+         is_private: bool,
+         target_snapshot_params: TargetSnapshotParams,
+         name: Option<String>,
+@@ -997,6 +1038,10 @@
+             return;
+         }
+ 
++        // Tern patch: a nested browsing context's loads are partitioned by the site of its
++        // top-level document, taken from the frame tree here rather than from content.
++        load_data.tern_top_level_site = parent_pipeline_id.and_then(|parent| self.tern_top_level_site(parent));
++
+         debug!("Creating new pipeline ({new_pipeline_id:?}) in {browsing_context_id}");
+         let (webview_hidden, webview_state) = {
+             let Some(webview) = self.webviews.get(&webview_id) else {
+@@ -1160,7 +1205,7 @@
+         #[expect(clippy::large_enum_variant)]
+         #[derive(Debug)]
+         enum Request {
+-            ServiceWorkerManager(ServiceWorkerManagerMsg),
++            ServiceWorkerManager(SwManagerRequest),
+             PipelineNamespace(PipelineNamespaceRequest),
+             Script((WebViewId, PipelineId, ScriptToConstellationMessage)),
+             BackgroundHangMonitor(HangAlert),
+@@ -1197,10 +1242,11 @@
+             let index = oper.index();
+ 
+             match index {
+-                0 => oper
+-                    .recv(&self.sw_manager_receiver)
+-                    .expect("Unexpected service worker manager channel panic in constellation")
+-                    .map(Request::ServiceWorkerManager),
++                0 => Ok(Request::ServiceWorkerManager(
++                    oper.recv(&self.sw_manager_receiver).expect(
++                        "Unexpected service worker manager channel panic in constellation",
++                    ),
++                )),
+                 1 => oper
+                     .recv(&self.namespace_receiver)
+                     .expect("Unexpected script channel panic in constellation")
+@@ -1233,9 +1279,12 @@
+         };
+ 
+         match request {
+-            Request::ServiceWorkerManager(message) => {
+-                self.handle_request_from_service_worker_manager(message);
++            Request::ServiceWorkerManager(SwManagerRequest::FromManager(origin, message)) => {
++                self.handle_request_from_service_worker_manager(origin, message);
+             },
++            Request::ServiceWorkerManager(SwManagerRequest::Launch(origin)) => {
++                self.ensure_sw_manager(&origin);
++            },
+             Request::PipelineNamespace(message) => {
+                 self.handle_request_for_pipeline_namespace(message)
+             },
+@@ -1266,13 +1315,27 @@
+         warn!("Component hang alert: {:?}", message);
+     }
+ 
+-    fn handle_request_from_service_worker_manager(&mut self, message: ServiceWorkerManagerMsg) {
++    /// Tern: messages from the service worker manager of `origin`. Every request is checked
++    /// against that origin: a manager runs untrusted script and may only act on its own origin.
++    fn handle_request_from_service_worker_manager(
++        &mut self,
++        manager_origin: ImmutableOrigin,
++        message: ServiceWorkerManagerMsg,
++    ) {
+         match message {
+             ServiceWorkerManagerMsg::UpdateWorkerState {
+                 worker_id,
+                 state,
+                 origin,
++                scope_url,
++                script_url,
+             } => {
++                if origin != manager_origin ||
++                    scope_url.origin() != origin ||
++                    script_url.origin() != origin
++                {
++                    return warn!("Service worker state update for a foreign origin ignored.");
++                }
+                 // Continuation of <https://w3c.github.io/ServiceWorker/#update-state-algorithm>
+                 // Step 4: For each settingsObject of settingsObjects, queue a task on settingsObject’s responsible event loop
+                 self.pipelines
+@@ -1285,6 +1348,8 @@
+                                 pipeline_id: pipeline.id,
+                                 worker_id,
+                                 state: state.clone(),
++                                scope_url: scope_url.clone(),
++                                script_url: script_url.clone(),
+                             })
+                             .is_err()
+                         {
+@@ -1295,9 +1360,222 @@
+                         }
+                     });
+             },
++            ServiceWorkerManagerMsg::RegisterFetchHandler(sender) => {
++                if let Some(net) = &self.service_worker_net {
++                    net.register_manager(manager_origin, sender);
++                }
++            },
++            ServiceWorkerManagerMsg::StoreRegistration(record) => {
++                // Net validates the record against the origin.
++                if let Some(net) = &self.service_worker_net {
++                    net.store_registration(manager_origin, record);
++                }
++            },
++            ServiceWorkerManagerMsg::RemoveRegistration(scope) => {
++                if scope.origin() != manager_origin {
++                    return warn!("Service worker registration removal for a foreign origin ignored.");
++                }
++                if let Some(net) = &self.service_worker_net {
++                    net.remove_registration(&manager_origin, &scope);
++                }
++            },
++            ServiceWorkerManagerMsg::ClaimClients { controller, reply } => {
++                if controller.scope.origin() != manager_origin ||
++                    controller.script_url.origin() != manager_origin
++                {
++                    let _ = reply.send(Vec::new());
++                    return warn!("clients.claim() for a foreign origin ignored.");
++                }
++                let mut scope = controller.scope.clone();
++                scope.set_fragment(None);
++                let clients: Vec<_> = self
++                    .sw_window_clients(&manager_origin)
++                    .into_iter()
++                    .filter(|client| {
++                        let mut url = client.url.clone();
++                        url.set_fragment(None);
++                        url.as_str().starts_with(scope.as_str())
++                    })
++                    .collect();
++                for client in &clients {
++                    if let Some(net) = &self.service_worker_net {
++                        net.set_controlled(client.pipeline_id, manager_origin.clone());
++                    }
++                    if let Some(pipeline) = self.pipelines.get(&client.pipeline_id) {
++                        let _ = pipeline.event_loop.send(
++                            ScriptThreadMessage::SetServiceWorkerController {
++                                pipeline_id: client.pipeline_id,
++                                controller: controller.clone(),
++                            },
++                        );
++                    }
++                }
++                let _ = reply.send(clients);
++            },
++            ServiceWorkerManagerMsg::ListClients(reply) => {
++                let _ = reply.send(self.sw_window_clients(&manager_origin));
++            },
++            ServiceWorkerManagerMsg::PostMessageToClient {
++                client,
++                message,
++                source,
++                scope_url,
++                script_url,
++            } => {
++                if scope_url.origin() != manager_origin || script_url.origin() != manager_origin {
++                    return warn!("Service worker message with a foreign origin ignored.");
++                }
++                let Some(pipeline) = self.pipelines.get(&client) else {
++                    return;
++                };
++                if pipeline.url.origin() != manager_origin || self.pipeline_is_private(client) {
++                    return warn!("Service worker message to a foreign client ignored.");
++                }
++                let _ = pipeline
++                    .event_loop
++                    .send(ScriptThreadMessage::MessageFromServiceWorker {
++                        pipeline_id: client,
++                        message: Box::new(message),
++                        source,
++                        scope_url,
++                        script_url,
++                    });
++            },
+         }
+     }
+ 
++    /// Tern: the window clients a service worker of `origin` can see: same-origin documents in
++    /// a secure context, outside private browsing.
++    fn sw_window_clients(
++        &self,
++        origin: &ImmutableOrigin,
++    ) -> Vec<servo_constellation_traits::ServiceWorkerClientInfo> {
++        self.pipelines
++            .values()
++            .filter(|pipeline| {
++                &pipeline.url.origin() == origin &&
++                    pipeline.url.is_potentially_trustworthy() &&
++                    !self.pipeline_is_private(pipeline.id)
++            })
++            .map(|pipeline| servo_constellation_traits::ServiceWorkerClientInfo {
++                pipeline_id: pipeline.id,
++                url: pipeline.url.clone(),
++                top_level: self
++                    .browsing_contexts
++                    .get(&pipeline.browsing_context_id)
++                    .is_none_or(|context| context.parent_pipeline_id.is_none()),
++            })
++            .collect()
++    }
++
++    fn pipeline_is_private(&self, pipeline_id: PipelineId) -> bool {
++        self.pipelines
++            .get(&pipeline_id)
++            .and_then(|pipeline| self.browsing_contexts.get(&pipeline.browsing_context_id))
++            .is_some_and(|context| context.is_private)
++    }
++
++    /// Tern: start the service worker manager of `origin` if it is not running.
++    fn ensure_sw_manager(&mut self, origin: &ImmutableOrigin) -> Option<GenericSender<ServiceWorkerMsg>> {
++        if let Some(manager) = self.sw_managers.get(origin) {
++            return Some(manager.clone());
++        }
++        if !origin.is_tuple() || !origin.is_potentially_trustworthy() {
++            return None;
++        }
++        let (own_sender, receiver) =
++            generic_channel::channel().expect("Failed to create IPC channel!");
++
++        // Messages from the manager are tagged with its origin here, in the constellation's
++        // process; the manager cannot choose the tag.
++        let tagged_sender = self.sw_manager_sender.clone();
++        let tag = origin.clone();
++        let constellation_sender = GenericCallback::new(move |message| match message {
++            Ok(message) => {
++                let _ = tagged_sender.send(SwManagerRequest::FromManager(tag.clone(), message));
++            },
++            Err(error) => warn!("Service worker manager message error: {error:?}"),
++        })
++        .expect("Failed to create service worker manager callback");
++
++        let persisted_registrations = self
++            .service_worker_net
++            .as_ref()
++            .map(|net| net.registrations(origin))
++            .unwrap_or_default();
++
++        let worker_init = WorkerGlobalScopeInit {
++            resource_threads: self.public_resource_threads.clone(),
++            storage_threads: self.public_storage_threads.clone(),
++            mem_profiler_chan: self.mem_profiler_chan.clone(),
++            time_profiler_chan: self.time_profiler_chan.clone(),
++            #[cfg(feature = "devtools")]
++            to_devtools_sender: None,
++            #[cfg(feature = "devtools")]
++            from_devtools_sender: None,
++            script_to_constellation_chan: self.script_sender.clone(),
++            script_to_embedder_chan: embedder_traits::ScriptToEmbedderChan::new(
++                self.embedder_proxy.sender.clone(),
++                self.embedder_proxy.event_loop_waker.clone(),
++            ),
++            // Replaced by the manager for each worker.
++            worker_id: "00000000-0000-0000-0000-000000000000"
++                .parse()
++                .expect("valid nil worker id"),
++            animation_frame_provider_supported: false,
++            // Service workers do not belong to a document; give them their own pipeline id so
++            // their requests are never routed as a document's subresources.
++            pipeline_id: PipelineId::new(),
++            origin: origin.clone(),
++            inherited_secure_context: Some(true),
++            unminify_js: false,
++            #[cfg(feature = "webgl")]
++            webgl_chan: None,
++            online: self.online(),
++            // Service workers are first-party to their own origin (registration needs a
++            // top-level-controlled scope here).
++            network_partition_key: None,
++        };
++
++        let sw_senders = SWManagerSenders {
++            constellation_sender,
++            worker_init,
++            persisted_registrations,
++            namespace_request_sender: self.namespace_ipc_sender.clone(),
++            resource_threads: self.public_resource_threads.clone(),
++            own_sender: own_sender.clone(),
++            receiver,
++            paint_api: self.paint_proxy.cross_process_paint_api.clone(),
++            system_font_service_sender: self.system_font_service.to_sender(),
++        };
++
++        #[cfg(feature = "multiprocess")]
++        if opts::get().multiprocess {
++            let (sender, receiver) =
++                generic_channel::channel().expect("Failed to create lifeline channel for sw");
++            let content =
++                ServiceWorkerUnprivilegedContent::new(sw_senders, origin.clone(), Some(sender));
++            if let Ok(process) = content.spawn_multiprocess() {
++                let crossbeam_receiver = receiver.route_preserving_errors();
++                self.process_manager.add(crossbeam_receiver, process);
++            } else {
++                warn!("Failed to spawn process for SW manager.");
++                return None;
++            }
++        } else {
++            let content = ServiceWorkerUnprivilegedContent::new(sw_senders, origin.clone(), None);
++            let _ = content.start::<SWF>();
++        }
++        #[cfg(not(feature = "multiprocess"))]
++        {
++            let content = ServiceWorkerUnprivilegedContent::new(sw_senders, origin.clone(), None);
++            let _ = content.start::<SWF>();
++        }
++
++        self.sw_managers.insert(origin.clone(), own_sender.clone());
++        Some(own_sender)
++    }
++
+     #[servo_tracing::instrument(skip_all)]
+     fn handle_request_from_embedder(&mut self, message: EmbedderToConstellationMessage) {
+         trace_msg_from_embedder!(message, "{message:?}");
+@@ -1305,6 +1583,17 @@
+             EmbedderToConstellationMessage::Exit => {
+                 self.handle_exit();
+             },
++            EmbedderToConstellationMessage::ClearServiceWorkers => {
++                for (origin, manager) in self.sw_managers.drain() {
++                    let _ = manager.send(ServiceWorkerMsg::Exit);
++                    if let Some(net) = &self.service_worker_net {
++                        net.manager_exited(&origin);
++                    }
++                }
++                if let Some(net) = &self.service_worker_net {
++                    net.clear_all();
++                }
++            },
+             EmbedderToConstellationMessage::AllowNavigationResponse(pipeline_id, allowed) => {
+                 self.handle_allow_navigation_response(pipeline_id, allowed);
+             },
+@@ -1913,6 +2202,37 @@
+                     warn!("Sending reply to get child browsing context ID failed ({error:?}).",);
+                 }
+             },
++            ScriptToConstellationMessage::SetBrowsingContextName(browsing_context_id, name) => {
++                // Only the context's own document (window.name) or its parent's document
++                // (<iframe name>) may name it; a content process cannot rename other sites' frames.
++                if name.len() > 4096 {
++                    return;
++                }
++                if let Some(bc) = self.browsing_contexts.get_mut(&browsing_context_id) &&
++                    (bc.pipeline_id == source_pipeline_id ||
++                        bc.parent_pipeline_id == Some(source_pipeline_id))
++                {
++                    bc.name = name;
++                }
++            },
++            ScriptToConstellationMessage::GetChildBrowsingContextIdByName(
++                browsing_context_id,
++                name,
++                response_sender,
++            ) => {
++                let result = self
++                    .browsing_contexts
++                    .get(&browsing_context_id)
++                    .and_then(|bc| self.pipelines.get(&bc.pipeline_id))
++                    .and_then(|pipeline| {
++                        pipeline.children.iter().copied().find(|child| {
++                            self.browsing_contexts
++                                .get(child)
++                                .is_some_and(|c| !c.name.is_empty() && c.name == name)
++                        })
++                    });
++                let _ = response_sender.send(result);
++            },
+             ScriptToConstellationMessage::IsCurrentlyFullyActive(pipeline_id, response_sender) => {
+                 if let Err(error) = response_sender
+                     .send(self.get_activity(pipeline_id) == DocumentActivity::FullyActive)
+@@ -2537,11 +2857,11 @@
+         algorithm: ServiceWorkerAlgorithm,
+     ) {
+         let origin = match &algorithm {
+-            ServiceWorkerAlgorithm::StartRegister(job) => job.storage_key.clone(),
+-            ServiceWorkerAlgorithm::Unregister(job) => job.storage_key.clone(),
+-            ServiceWorkerAlgorithm::MatchServiceWorkerRegistration { storage_key, .. } => {
+-                storage_key.clone()
+-            },
++            ServiceWorkerAlgorithm::StartRegister(job) |
++            ServiceWorkerAlgorithm::Unregister(job) |
++            ServiceWorkerAlgorithm::Update(job) => job.storage_key.clone(),
++            ServiceWorkerAlgorithm::MatchServiceWorkerRegistration { storage_key, .. } |
++            ServiceWorkerAlgorithm::GetRegistrations { storage_key, .. } => storage_key.clone(),
+         };
+ 
+         if self
+@@ -2553,47 +2873,16 @@
+             );
+         }
+ 
+-        // This match is equivalent to Entry.or_insert_with but allows for early return.
+-        let sw_manager = match self.sw_managers.entry(origin.clone()) {
+-            Entry::Occupied(entry) => entry.into_mut(),
+-            Entry::Vacant(entry) => {
+-                let (own_sender, receiver) =
+-                    generic_channel::channel().expect("Failed to create IPC channel!");
++        // Tern: service workers are not available in private browsing (registrations would be
++        // stored in, and shared with, the normal profile).
++        if self.pipeline_is_private(pipeline_id) || !origin.is_potentially_trustworthy() {
++            reject_serviceworker_algorithm(algorithm);
++            return;
++        }
+ 
+-                let sw_senders = SWManagerSenders {
+-                    constellation_sender: self.sw_manager_sender.clone(),
+-                    resource_threads: self.public_resource_threads.clone(),
+-                    own_sender: own_sender.clone(),
+-                    receiver,
+-                    paint_api: self.paint_proxy.cross_process_paint_api.clone(),
+-                    system_font_service_sender: self.system_font_service.to_sender(),
+-                };
+-
+-                #[cfg(feature = "multiprocess")]
+-                if opts::get().multiprocess {
+-                    let (sender, receiver) = generic_channel::channel()
+-                        .expect("Failed to create lifeline channel for sw");
+-                    let content =
+-                        ServiceWorkerUnprivilegedContent::new(sw_senders, origin, Some(sender));
+-
+-                    if let Ok(process) = content.spawn_multiprocess() {
+-                        let crossbeam_receiver = receiver.route_preserving_errors();
+-                        self.process_manager.add(crossbeam_receiver, process);
+-                    } else {
+-                        return warn!("Failed to spawn process for SW manager.");
+-                    }
+-                } else {
+-                    let content = ServiceWorkerUnprivilegedContent::new(sw_senders, origin, None);
+-                    content.start::<SWF>();
+-                }
+-                #[cfg(not(feature = "multiprocess"))]
+-                {
+-                    let content = ServiceWorkerUnprivilegedContent::new(sw_senders, origin, None);
+-                    content.start::<SWF>();
+-                }
+-
+-                entry.insert(own_sender)
+-            },
++        let Some(sw_manager) = self.ensure_sw_manager(&origin) else {
++            reject_serviceworker_algorithm(algorithm);
++            return;
+         };
+         if let Err(err) = sw_manager.send(ServiceWorkerMsg::HandleAlgorithm(algorithm)) {
+             warn!("Failed to send algorithm to SW manager: {:?}", err);
+@@ -2983,6 +3272,14 @@
+             return;
+         };
+ 
++        // Tern: a service worker client went away.
++        if let Some(manager) = self.sw_managers.get(&pipeline.url.origin()) {
++            let _ = manager.send(ServiceWorkerMsg::ClientClosed(pipeline_id));
++        }
++        if let Some(net) = &self.service_worker_net {
++            net.client_closed(pipeline_id);
++        }
++
+         // Let the embedding layer release resources it is holding on this pipeline's behalf.
+         self.constellation_to_embedder_proxy
+             .send(ConstellationToEmbedderMsg::PipelineExited(pipeline_id));
+@@ -6431,4 +6728,21 @@
+             }
+         }
+     }
++}
++
++/// Tern: answer a service worker algorithm that cannot run (private browsing, insecure origin).
++fn reject_serviceworker_algorithm(algorithm: ServiceWorkerAlgorithm) {
++    let _ = match algorithm {
++        ServiceWorkerAlgorithm::StartRegister(job) |
++        ServiceWorkerAlgorithm::Unregister(job) |
++        ServiceWorkerAlgorithm::Update(job) => job.client.send(ServiceWorkerAlgorithmResult::Job(
++            JobResult::RejectPromise(JobError::SecurityError),
++        )),
++        ServiceWorkerAlgorithm::MatchServiceWorkerRegistration { result_handler, .. } => {
++            result_handler.send(ServiceWorkerAlgorithmResult::MatchServiceWorkerRegistration(None))
++        },
++        ServiceWorkerAlgorithm::GetRegistrations { result_handler, .. } => {
++            result_handler.send(ServiceWorkerAlgorithmResult::Registrations(Vec::new()))
++        },
++    };
+ }
+--- a/servo-constellation/serviceworker.rs
++++ b/servo-constellation/serviceworker.rs
+@@ -51,11 +51,27 @@
+     }
+ 
+     /// Start the agent-cluster.
+-    pub fn start<SWF>(self)
++    pub fn start<SWF>(self) -> Option<std::thread::JoinHandle<()>>
+     where
+         SWF: ServiceWorkerManagerFactory,
+     {
+-        SWF::create(self.senders, self.origin);
++        let lifeline = self.lifeline_sender;
++        let manager = SWF::create(self.senders, self.origin);
++        if lifeline.is_some() {
++            // Tern: in a service worker process, the lifeline must outlive the manager; the
++            // constellation treats a closed lifeline as a dead process and waits for it to exit.
++            if let Some(manager) = manager {
++                let _ = manager.join();
++            }
++            drop(lifeline);
++            return None;
++        }
++        manager
++    }
++
++    /// Tern: the memory profiler, to register the process's system memory reporter.
++    pub fn mem_profiler_chan(&self) -> profile_traits::mem::ProfilerChan {
++        self.senders.worker_init.mem_profiler_chan.clone()
+     }
+ 
+     /// Start the agent-cluster in it's own process.
+--- a/servo-constellation/tracing.rs
++++ b/servo-constellation/tracing.rs
+@@ -50,6 +50,7 @@
+         fn log_target(&self) -> &'static str {
+             match self {
+                 Self::Exit => target!("Exit"),
++                Self::ClearServiceWorkers => target!("ClearServiceWorkers"),
+                 Self::AllowNavigationResponse(..) => target!("AllowNavigationResponse"),
+                 Self::LoadUrl(..) => target!("LoadUrl"),
+                 Self::TraverseHistory(..) => target!("TraverseHistory"),
+@@ -169,6 +170,8 @@
+                 },
+                 Self::GetChildBrowsingContextCount(..) => target!("GetChildBrowsingContextCount"),
+                 Self::GetChildBrowsingContextId(..) => target!("GetChildBrowsingContextId"),
++                Self::SetBrowsingContextName(..) => target!("SetBrowsingContextName"),
++                Self::GetChildBrowsingContextIdByName(..) => target!("GetChildBrowsingContextIdByName"),
+                 Self::LoadFinished { .. } => target!("LoadFinished"),
+                 Self::LoadUrl(..) => target!("LoadUrl"),
+                 Self::AbortLoadUrl => target!("AbortLoadUrl"),

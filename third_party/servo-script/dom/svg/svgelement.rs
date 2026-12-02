@@ -101,6 +101,8 @@ impl VirtualMethods for SVGElement {
         self.super_type()
             .unwrap()
             .attribute_mutated(cx, attr, mutation);
+        // Tern patch: an inline SVG is painted from a snapshot of its subtree.
+        SVGSVGElement::tern_subtree_changed(cx.no_gc(), self.upcast());
         let element = self.as_element();
         if let (&local_name!("nonce"), mutation) = (attr.local_name(), mutation) {
             match mutation {
@@ -113,6 +115,18 @@ impl VirtualMethods for SVGElement {
                 },
             }
         }
+    }
+
+    /// Tern patch: see `SVGSVGElement::tern_subtree_changed`.
+    fn children_changed(
+        &self,
+        cx: &mut js::context::JSContext,
+        mutation: &crate::dom::node::ChildrenMutation,
+    ) {
+        if let Some(super_type) = self.super_type() {
+            super_type.children_changed(cx, mutation);
+        }
+        SVGSVGElement::tern_subtree_changed(cx.no_gc(), self.upcast());
     }
 
     fn attribute_affects_presentational_hints(&self, attr: AttrRef<'_>) -> bool {
@@ -132,6 +146,11 @@ impl VirtualMethods for SVGElement {
                 &local_name!("display") |
                 &local_name!("visibility") |
                 &local_name!("opacity") |
+                // Tern patch
+                &local_name!("font-size") |
+                &local_name!("font-family") |
+                &local_name!("font-weight") |
+                &local_name!("font-style") |
                 &local_name!("cx") |
                 &local_name!("cy") |
                 &local_name!("r") |
@@ -382,6 +401,12 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
             push,
         );
 
+        // Tern patch: font presentation attributes.
+        self.parse_svg_attribute(&parser_context, "font-size", longhands::font_size::parse_declared, push);
+        self.parse_svg_attribute(&parser_context, "font-family", longhands::font_family::parse_declared, push);
+        self.parse_svg_attribute(&parser_context, "font-weight", longhands::font_weight::parse_declared, push);
+        self.parse_svg_attribute(&parser_context, "font-style", longhands::font_style::parse_declared, push);
+
         // Parse geometry attributes based on element type
         // <circle>: https://svgwg.org/svg2-draft/shapes.html#CircleElement
         if element.downcast::<SVGCircleElement>().is_some() {
@@ -472,6 +497,34 @@ impl<'dom> LayoutDom<'dom, SVGElement> {
     {
         let element = self.upcast::<Element>();
         if let Some(value) = element.get_attr_val_for_layout(&ns!(), &LocalName::from(attr_name)) {
+            // Tern patch: `var()` is substituted in presentation attributes too.
+            if value.contains("var(") {
+                let Ok(id) = style::properties::PropertyId::parse_enabled_for_all_content(attr_name)
+                else {
+                    return;
+                };
+                let mut context = ParserContext::new(
+                    Origin::Author,
+                    parser_context.url_data,
+                    Some(CssRuleType::Style),
+                    parser_context.parsing_mode,
+                    parser_context.quirks_mode,
+                    Default::default(),
+                    None,
+                    None,
+                    Default::default(),
+                );
+                let mut declarations = style::properties::SourcePropertyDeclaration::default();
+                let mut parser = cssparser::Parser::new(value);
+                if PropertyDeclaration::parse_into(&mut declarations, id, &mut context, &mut parser).is_ok() {
+                    let mut block = style::properties::PropertyDeclarationBlock::new();
+                    block.extend(declarations.drain(), style::properties::Importance::Normal);
+                    for declaration in block.declarations() {
+                        push(declaration.clone());
+                    }
+                }
+                return;
+            }
             let mut parser = cssparser::Parser::new(value);
             if let Ok(property) =
                 parser.parse_entirely(|parse_input| parse(parser_context, parse_input))

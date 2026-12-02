@@ -1,0 +1,140 @@
+# servo-storage-traits 0.8.0 (crates.io) -> Tern
+--- a/servo-storage-traits/cache_storage.rs
++++ b/servo-storage-traits/cache_storage.rs
+@@ -81,10 +81,69 @@
+         proxy: StorageProxyMap,
+         origin: ImmutableOrigin,
+     },
++    /// Tern patch: <https://w3c.github.io/ServiceWorker/#cache-matchall> (and `match`); with
++    /// `cache_name: None`, search every cache of the origin (CacheStorage.match).
++    MatchAll {
++        cache_name: Option<String>,
++        query: Option<CacheQuery>,
++        callback: GenericCallback<CacheStorageThreadResponse>,
++        origin: ImmutableOrigin,
++    },
++    /// Tern patch: <https://w3c.github.io/ServiceWorker/#cache-put> (also add/addAll).
++    PutAll {
++        cache_name: String,
++        entries: Vec<(CachedRequest, CachedResponse)>,
++        callback: GenericCallback<CacheStorageThreadResponse>,
++        origin: ImmutableOrigin,
++    },
++    /// Tern patch: <https://w3c.github.io/ServiceWorker/#cache-delete>
++    DeleteEntries {
++        cache_name: String,
++        query: CacheQuery,
++        callback: GenericCallback<CacheStorageThreadResponse>,
++        origin: ImmutableOrigin,
++    },
++    /// Tern patch: <https://w3c.github.io/ServiceWorker/#cache-storage-keys>
++    CacheNames {
++        callback: GenericCallback<CacheStorageThreadResponse>,
++        origin: ImmutableOrigin,
++    },
++    /// Tern patch: delete every cache of origins whose host is `site` or a subdomain of it
++    /// (`None`: every origin). Used by "Clear browsing data".
++    ClearForSites(Option<Vec<String>>, GenericSender<()>),
+     Exit(GenericSender<()>),
+ }
+ 
++/// Tern patch: a request as stored in a cache (what matching needs).
++#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
++pub struct CachedRequest {
++    pub url: String,
++    pub method: String,
++    pub headers: Vec<(String, Vec<u8>)>,
++}
++
++/// Tern patch: a response as stored in a cache.
++#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
++pub struct CachedResponse {
++    pub url: String,
++    /// "basic", "cors", "default" or "opaque".
++    pub response_type: String,
++    pub status: u16,
++    pub status_text: Vec<u8>,
++    pub headers: Vec<(String, Vec<u8>)>,
++    pub body: Vec<u8>,
++}
++
++/// Tern patch: a cache query (<https://w3c.github.io/ServiceWorker/#query-cache>).
+ #[derive(Clone, Debug, Deserialize, Serialize)]
++pub struct CacheQuery {
++    pub request: CachedRequest,
++    pub ignore_search: bool,
++    pub ignore_method: bool,
++    pub ignore_vary: bool,
++}
++
++#[derive(Clone, Debug, Deserialize, Serialize)]
+ pub enum CacheStorageThreadResponse {
+     HasCacheResult(Result<bool, String>),
+     OpenCacheResult {
+@@ -93,4 +152,9 @@
+     },
+     KeysResult(Result<Vec<String>, String>),
+     DeleteCacheResult(Result<bool, String>),
++    /// Tern patch.
++    MatchAllResult(Result<Vec<CachedResponse>, String>),
++    PutAllResult(Result<(), String>),
++    DeleteEntriesResult(Result<bool, String>),
++    CacheNamesResult(Result<Vec<String>, String>),
+ }
+--- a/servo-storage-traits/client_storage.rs
++++ b/servo-storage-traits/client_storage.rs
+@@ -269,5 +269,9 @@
+         origin: ImmutableOrigin,
+         sender: GenericCallback<Result<(u64, u64), String>>,
+     },
++    /// Tern patch: delete every IndexedDB database (registry rows and directories) of every
++    /// origin, for "Clear browsing data". The IndexedDB thread must have dropped its open
++    /// databases first (`IndexedDBThreadMsg::ClearAll`). Replies with the number deleted.
++    ClearIndexedDB { sender: GenericSender<usize> },
+     Exit(GenericSender<()>),
+ }
+--- a/servo-storage-traits/indexeddb.rs
++++ b/servo-storage-traits/indexeddb.rs
+@@ -662,6 +662,11 @@
+ 
+     /// Measure memory used by this thread and send the report over the provided channel.
+     CollectMemoryReport(ReportsChan),
++
++    /// Tern patch: drop every open database and connection (for "Clear browsing data"), so the
++    /// client storage thread can delete the files. Pages holding an `IDBDatabase` get errors on
++    /// further use, as when a database is deleted.
++    ClearAll(GenericSender<()>),
+ }
+ 
+ #[cfg(test)]
+--- a/servo-storage-traits/lib.rs
++++ b/servo-storage-traits/lib.rs
+@@ -85,6 +85,28 @@
+         receiver.recv().unwrap()
+     }
+ 
++    /// Tern patch: delete all IndexedDB databases (open ones are dropped first); waits until done.
++    pub fn clear_indexeddb(&self) -> usize {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self.idb_thread.send(IndexedDBThreadMsg::ClearAll(sender));
++        let _ = receiver.recv();
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .client_storage_thread
++            .send(ClientStorageThreadMessage::ClearIndexedDB { sender });
++        receiver.recv().unwrap_or(0)
++    }
++
++    /// Tern patch: delete Cache Storage data for `sites` (`None`: everything); waits until done.
++    pub fn clear_cache_storage(&self, sites: Option<&[&str]>) {
++        let sites = sites.map(|s| s.iter().map(|site| site.to_string()).collect());
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .cache_storage_thread
++            .send(CacheStorageThreadMessage::ClearForSites(sites, sender));
++        let _ = receiver.recv();
++    }
++
+     pub fn clear_webstorage_for_sites(&self, storage_type: WebStorageType, sites: &[&str]) {
+         let sites = sites.iter().map(|site| site.to_string()).collect();
+         let (sender, receiver) = generic_channel::channel().unwrap();

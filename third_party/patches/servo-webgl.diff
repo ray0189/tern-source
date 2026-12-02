@@ -1,0 +1,25 @@
+# servo-webgl 0.8.0 (crates.io) -> Tern
+--- a/servo-webgl/webgl_thread.rs
++++ b/servo-webgl/webgl_thread.rs
+@@ -324,6 +324,21 @@
+                 break;
+             }
+         }
++        self.release_remaining_contexts();
++    }
++
++    /// Tern patch: the thread is ending (Exit, or every sender is gone). Destroy contexts that
++    /// WebRender is not using; leak the ones it still holds instead of dropping them, because
++    /// dropping a surfman `Context` without `destroy_context` panics, and destroying one that
++    /// WebRender is sampling is unsafe. The process is shutting down either way.
++    fn release_remaining_contexts(&mut self) {
++        let ids: Vec<WebGLContextId> = self.contexts.keys().copied().collect();
++        for id in ids {
++            self.remove_webgl_context(id);
++        }
++        for (_, data) in self.contexts.drain() {
++            std::mem::forget(data);
++        }
+     }
+ 
+     /// Enable GL_POINT_SPRITE and GL_PROGRAM_POINT_SIZE on desktop OpenGL.

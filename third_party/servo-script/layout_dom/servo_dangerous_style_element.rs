@@ -536,6 +536,9 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
         old: &ComputedValues,
         new: &ComputedValues,
     ) {
+        if pseudo.is_none() && *self.namespace() == ns!(svg) {
+            crate::tern_compositor::note_svg_style_change(self.as_node().opaque().0);
+        }
         crate::tern_compositor::note_style_change(self.as_node().opaque().0, pseudo, old, new);
     }
 

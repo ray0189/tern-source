@@ -1,0 +1,537 @@
+# stylo 0.23.0 (crates.io) -> Tern
+--- a/stylo/dom.rs
++++ b/stylo/dom.rs
+@@ -957,6 +957,17 @@
+         Default::default()
+     }
+ 
++    /// Tern patch: called for every style change of this element (or one of its pseudo
++    /// elements) that produced damage, so the embedder can tell compositor-only changes
++    /// (animated `opacity`/transform under a WebRender property binding) from others.
++    fn tern_note_style_change(
++        &self,
++        _pseudo: Option<&crate::selector_parser::PseudoElement>,
++        _old: &ComputedValues,
++        _new: &ComputedValues,
++    ) {
++    }
++
+     /// Return the value of the given custom attribute if it exists.
+     fn get_attr(&self, attr: &LocalName, namespace: &Namespace) -> Option<String>;
+ 
+--- a/stylo/matching.rs
++++ b/stylo/matching.rs
+@@ -755,6 +755,30 @@
+             );
+         }
+ 
++        // Tern patch: resolve new script animations (Web Animations API) against this style,
++        // and forget script-canceled CSS animations the style no longer lists.
++        if animation_set.script_animations_need_resolve() {
++            let mut resolver = StyleResolverForElement::new(
++                *self,
++                context,
++                RuleInclusion::All,
++                PseudoElementResolution::IfApplicable,
++            );
++            animation_set.update_script_state_for_new_style::<Self>(
++                *self,
++                &shared_context,
++                &new_values,
++                Some(&mut resolver),
++            );
++        } else {
++            animation_set.update_script_state_for_new_style::<Self>(
++                *self,
++                &shared_context,
++                &new_values,
++                None,
++            );
++        }
++
+         animation_set.update_transitions_for_new_style(
+             might_need_transitions_update,
+             &shared_context,
+@@ -806,6 +830,9 @@
+ 
+         let difference = self.compute_style_difference(old_values, new_values, pseudo);
+ 
++        if !difference.damage.is_empty() {
++            self.tern_note_style_change(pseudo, old_values, new_values);
++        }
+         *damage |= difference.damage;
+ 
+         debug!(" > style difference: {:?}", difference);
+--- a/stylo/properties/shorthands.rs
++++ b/stylo/properties/shorthands.rs
+@@ -542,7 +542,7 @@
+     }
+ }
+ 
+-#[cfg(feature = "gecko")]
++// Tern patch: also for Servo (container queries).
+ pub mod container {
+     use super::*;
+     pub use crate::properties::generated::shorthands::container::*;
+--- a/stylo/properties/shorthands.toml
++++ b/stylo/properties/shorthands.toml
+@@ -209,7 +209,7 @@
+ kind = "two_properties"
+ 
+ [container]
+-engine = "gecko"
++servo_pref = "layout.css.container-queries.enabled"
+ sub_properties = ["container-name", "container-type"]
+ spec = "https://drafts.csswg.org/css-contain-3/#container-shorthand"
+ 
+--- a/stylo/servo/animation.rs
++++ b/stylo/servo/animation.rs
+@@ -599,9 +599,47 @@
+     /// Whether or not this animation is new and or has already been tracked
+     /// by the script thread.
+     pub is_new: bool,
++
++    /// Tern patch: play state set from script with `Animation.pause()` (`Some(true)`) or
++    /// `Animation.play()` (`Some(false)`). It overrides `animation-play-state` from then on,
++    /// as required by <https://drafts.csswg.org/css-animations-2/#animation-play-state>.
++    pub play_state_override: Option<bool>,
+ }
+ 
+ impl Animation {
++    /// Tern patch: the raw progress of this animation (iterations from the start of the current
++    /// iteration) at `now`, or `None` when it is not running or paused.
++    pub fn raw_progress(&self, now: f64) -> Option<f64> {
++        match self.state {
++            AnimationState::Running | AnimationState::Pending | AnimationState::Finished => {
++                Some((now - self.started_at) / self.duration)
++            },
++            AnimationState::Paused(progress) => Some(progress),
++            AnimationState::Canceled => None,
++        }
++    }
++
++    /// Tern patch: pause this animation from script (`Animation.pause()`).
++    pub fn pause_from_script(&mut self, now: f64) {
++        self.play_state_override = Some(true);
++        if let AnimationState::Pending | AnimationState::Running = self.state {
++            self.state = AnimationState::Paused((now - self.started_at) / self.duration);
++        }
++    }
++
++    /// Tern patch: resume this animation from script (`Animation.play()`).
++    pub fn play_from_script(&mut self, now: f64) {
++        self.play_state_override = Some(false);
++        if let AnimationState::Paused(progress) = self.state {
++            self.started_at = now - self.duration * progress;
++            self.state = if self.started_at <= now {
++                AnimationState::Running
++            } else {
++                AnimationState::Pending
++            };
++        }
++    }
++
+     /// Whether or not this animation is cancelled by changes from a new style.
+     fn is_cancelled_in_new_style(&self, new_style: &Arc<ComputedValues>) -> bool {
+         let new_ui = new_style.get_ui();
+@@ -749,9 +787,18 @@
+         let old_state = self.state.clone();
+         let old_iteration_state = self.iteration_state.clone();
+ 
++        let old_play_state_override = self.play_state_override;
+         *self = other.clone();
+         self.current_direction = old_direction;
+ 
++        // Tern patch: a play state set from script wins over `animation-play-state`.
++        self.play_state_override = old_play_state_override;
++        match (old_play_state_override, &self.state) {
++            (Some(true), Pending | Running) => self.state = Paused(0.),
++            (Some(false), Paused(_)) => self.state = Pending,
++            _ => {},
++        }
++
+         if self.delay != old_delay {
+             // `started_at` incorporates the delay, so changing the delay necessarily changes `started_at`.
+             // Note: `started_at` may actually be in the future.
+@@ -1187,9 +1234,168 @@
+     /// Whether or not this ElementAnimationSet has had animations or transitions
+     /// which have been added, removed, or had their state changed.
+     pub dirty: bool,
++
++    /// Tern patch: animations created by script (Web Animations API), in composite order.
++    /// Script computes their timing; stylo resolves their keyframes and interpolates them.
++    pub script_animations: Vec<ScriptAnimation>,
++
++    /// Tern patch: names of CSS animations canceled from script with `Animation.cancel()`.
++    /// They are not restarted while the element's `animation-name` keeps listing them
++    /// (<https://drafts.csswg.org/css-animations-2/#animation-name>).
++    pub canceled_css_animation_names: Vec<Atom>,
+ }
+ 
++/// Tern patch: an animation created by script (`Element.animate()`, `new Animation()`).
++///
++/// Its timing (current time, playback rate, delays, iterations, direction and the effect
++/// easing) is computed by script, which sets `progress` to the transformed progress of the
++/// effect. Stylo resolves the keyframes against the element's style (like a CSS animation's
++/// `@keyframes`) and interpolates them, with per-keyframe easing, at that progress. Script
++/// animations sort after CSS animations, so they win over them for the same property.
++#[derive(Debug, MallocSizeOf)]
++pub struct ScriptAnimation {
++    /// An identifier chosen by script, unique per document.
++    pub id: u64,
++    /// The keyframes of the effect.
++    #[ignore_malloc_size_of = "Arc"]
++    pub keyframes: Arc<KeyframesAnimation>,
++    /// The effect's composite operation, used by keyframes that do not set one.
++    pub composition: AnimationComposition,
++    /// The transformed progress of the effect, or `None` when it is not in effect.
++    pub progress: Option<f64>,
++    /// Whether the keyframes must be (re)resolved at the element's next restyle.
++    pub needs_resolve: bool,
++    /// The keyframes resolved against the element's style, as a one-second paused animation.
++    #[ignore_malloc_size_of = "computed values"]
++    resolved: Option<Animation>,
++}
++
++impl ScriptAnimation {
++    /// A new script animation, resolved at the element's next restyle.
++    pub fn new(id: u64, keyframes: Arc<KeyframesAnimation>, composition: AnimationComposition) -> Self {
++        Self {
++            id,
++            keyframes,
++            composition,
++            progress: None,
++            needs_resolve: true,
++            resolved: None,
++        }
++    }
++
++    /// Replace the keyframes; they are resolved at the element's next restyle.
++    pub fn set_keyframes(&mut self, keyframes: Arc<KeyframesAnimation>, composition: AnimationComposition) {
++        self.keyframes = keyframes;
++        self.composition = composition;
++        self.needs_resolve = true;
++    }
++
++    fn resolve<E>(
++        &mut self,
++        element: E,
++        context: &SharedStyleContext,
++        base_style: &Arc<ComputedValues>,
++        resolver: &mut StyleResolverForElement<E>,
++    ) where
++        E: TElement,
++    {
++        self.needs_resolve = false;
++        let mut animating_properties = PropertyDeclarationIdSet::default();
++        let mut number_of_animating_properties = 0;
++        for property in self.keyframes.properties_changed.iter() {
++            if animating_properties.insert(property.to_physical(base_style.writing_mode)) {
++                number_of_animating_properties += 1;
++            }
++        }
++        if number_of_animating_properties == 0 || self.keyframes.steps.is_empty() {
++            self.resolved = None;
++            return;
++        }
++        let computed_steps = ComputedKeyframe::generate_for_keyframes(
++            element,
++            &self.keyframes,
++            context,
++            base_style,
++            // Keyframes without `easing` interpolate linearly.
++            TimingFunction::Keyword(crate::values::generics::easing::TimingKeyword::Linear),
++            self.composition,
++            resolver,
++            animating_properties,
++            number_of_animating_properties,
++        );
++        self.resolved = Some(Animation {
++            name: Atom::from(""),
++            properties_changed: self.keyframes.properties_changed.clone(),
++            computed_steps,
++            started_at: 0.,
++            duration: 1.,
++            fill_mode: AnimationFillMode::Both,
++            delay: 0.,
++            iteration_state: KeyframesIterationState::Finite(0., 1.),
++            state: AnimationState::Paused(0.),
++            direction: AnimationDirection::Normal,
++            current_direction: AnimationDirection::Normal,
++            number_of_animating_properties,
++            is_new: false,
++            play_state_override: None,
++        });
++    }
++
++    fn add_values_to_map(&self, map: &mut AnimationValueMap) {
++        let (Some(progress), Some(resolved)) = (self.progress, self.resolved.as_ref()) else {
++            return;
++        };
++        // Stylo interpolates within one iteration: keep easing overshoot inside it.
++        let progress = if progress.is_finite() { progress.max(0.).min(1.) } else { 0. };
++        // `Paused(progress)` makes the resolved animation sample exactly `progress`.
++        let sample = Animation {
++            state: AnimationState::Paused(progress),
++            ..resolved.clone()
++        };
++        sample.get_property_declaration_at_time(0., map);
++    }
++}
++
++/// Tern patch: compositor-animatable property bits (see `ElementAnimationSet::tern_compositor_mask`).
++pub const TERN_COMPOSITOR_OPACITY: u8 = 1;
++/// `transform`, `translate`, `rotate` and `scale`.
++pub const TERN_COMPOSITOR_TRANSFORM: u8 = 2;
++
++fn tern_compositor_bit(id: PropertyDeclarationId) -> Option<u8> {
++    use crate::properties::LonghandId;
++    match id {
++        PropertyDeclarationId::Longhand(LonghandId::Opacity) => Some(TERN_COMPOSITOR_OPACITY),
++        PropertyDeclarationId::Longhand(
++            LonghandId::Transform | LonghandId::Translate | LonghandId::Rotate | LonghandId::Scale,
++        ) => Some(TERN_COMPOSITOR_TRANSFORM),
++        _ => None,
++    }
++}
++
+ impl ElementAnimationSet {
++    /// Tern patch: when every live animation and transition of this element animates only
++    /// `opacity` and/or transform properties, the bits of those properties; `None` when there
++    /// is none or any of them animates something else. Such elements can be animated by the
++    /// compositor (WebRender property bindings) without rebuilding the display list.
++    pub fn tern_compositor_mask(&self) -> Option<u8> {
++        let mut mask = 0u8;
++        let live = |state: &AnimationState| !matches!(state, AnimationState::Finished | AnimationState::Canceled);
++        for animation in self.animations.iter().filter(|a| live(&a.state)) {
++            for id in animation.properties_changed.iter() {
++                mask |= tern_compositor_bit(id)?;
++            }
++        }
++        for transition in self.transitions.iter().filter(|t| live(&t.state)) {
++            mask |= tern_compositor_bit(transition.property_animation.property_id())?;
++        }
++        for script_animation in self.script_animations.iter() {
++            for id in script_animation.keyframes.properties_changed.iter() {
++                mask |= tern_compositor_bit(id)?;
++            }
++        }
++        (mask != 0).then_some(mask)
++    }
++
+     /// Cancel all animations in this `ElementAnimationSet`. This is typically called
+     /// when the element has been removed from the DOM.
+     pub fn cancel_all_animations(&mut self) {
+@@ -1241,9 +1447,71 @@
+     /// Whether this `ElementAnimationSet` is empty, which means it doesn't
+     /// hold any animations in any state.
+     pub fn is_empty(&self) -> bool {
+-        self.animations.is_empty() && self.transitions.is_empty()
++        self.animations.is_empty()
++            && self.transitions.is_empty()
++            && self.script_animations.is_empty()
++            && self.canceled_css_animation_names.is_empty()
+     }
+ 
++    /// Tern patch: whether any script animation currently contributes values.
++    pub fn has_script_animation_in_effect(&self) -> bool {
++        self.script_animations.iter().any(|a| a.progress.is_some())
++    }
++
++    /// Tern patch: resolve the keyframes of script animations that need it.
++    fn resolve_script_animations<E>(
++        &mut self,
++        element: E,
++        context: &SharedStyleContext,
++        new_style: &Arc<ComputedValues>,
++        resolver: &mut StyleResolverForElement<E>,
++    ) where
++        E: TElement,
++    {
++        for animation in self.script_animations.iter_mut() {
++            if animation.needs_resolve {
++                animation.resolve(element, context, new_style, resolver);
++                self.dirty = true;
++            }
++        }
++    }
++
++    /// Tern patch: whether a script animation needs its keyframes resolved.
++    pub fn script_animations_need_resolve(&self) -> bool {
++        self.script_animations.iter().any(|a| a.needs_resolve)
++    }
++
++    /// Tern patch: forget canceled CSS animation names the style no longer lists, so that
++    /// listing them again starts a new animation.
++    fn forget_stale_canceled_names(&mut self, new_style: &ComputedValues) {
++        if self.canceled_css_animation_names.is_empty() {
++            return;
++        }
++        let ui = new_style.get_ui();
++        self.canceled_css_animation_names.retain(|name| {
++            ui.animation_name_iter()
++                .any(|n| n.as_atom() == Some(name))
++        });
++    }
++
++    /// Tern patch: cancel the CSS animation `name` from script and keep it from restarting.
++    pub fn cancel_css_animation_from_script(&mut self, name: &Atom) -> bool {
++        let mut found = false;
++        for animation in self.animations.iter_mut() {
++            if animation.name == *name && animation.state != AnimationState::Canceled {
++                animation.state = AnimationState::Canceled;
++                found = true;
++            }
++        }
++        if found {
++            self.dirty = true;
++            if !self.canceled_css_animation_names.contains(name) {
++                self.canceled_css_animation_names.push(name.clone());
++            }
++        }
++        found
++    }
++
+     /// Whether or not this state needs animation ticks for its transitions
+     /// or animations.
+     pub fn needs_animation_ticks(&self) -> bool {
+@@ -1303,6 +1571,22 @@
+         maybe_start_animations(element, &context, &new_style, self, resolver);
+     }
+ 
++    /// Tern patch: the script-animation and canceled-name bookkeeping done at every restyle.
++    pub fn update_script_state_for_new_style<E>(
++        &mut self,
++        element: E,
++        context: &SharedStyleContext,
++        new_style: &Arc<ComputedValues>,
++        resolver: Option<&mut StyleResolverForElement<E>>,
++    ) where
++        E: TElement,
++    {
++        self.forget_stale_canceled_names(new_style);
++        if let Some(resolver) = resolver {
++            self.resolve_script_animations(element, context, new_style, resolver);
++        }
++    }
++
+     /// Update our transitions given a new style, canceling or starting new animations
+     /// when appropriate.
+     pub fn update_transitions_for_new_style(
+@@ -1334,6 +1618,25 @@
+             self.apply_active_animations(context, &mut before_change_style);
+         }
+ 
++        // Tern patch: a property animated by a script animation in effect has the animated
++        // value in both the before-change and the after-change style, so a change of its base
++        // value does not start a transition (<https://drafts.csswg.org/css-transitions-1/#starting>,
++        // WPT web-animations/interfaces/Animatable/animate.html).
++        let mut after_change_style = Arc::clone(after_change_style);
++        if self.has_script_animation_in_effect() {
++            let mut map = AnimationValueMap::default();
++            for animation in &self.script_animations {
++                animation.add_values_to_map(&mut map);
++            }
++            for style in [&mut before_change_style, &mut after_change_style] {
++                let style = Arc::make_mut(style);
++                for value in map.values() {
++                    value.set_in_style_for_servo(style, context);
++                }
++            }
++        }
++        let after_change_style = &after_change_style;
++
+         let transitioning_properties = start_transitions_if_applicable(
+             context,
+             &before_change_style,
+@@ -1598,7 +1901,7 @@
+     /// Generate a `AnimationValueMap` for this `ElementAnimationSet`'s
+     /// active animations at the given time value.
+     pub fn get_value_map_for_active_animations(&self, now: f64) -> Option<AnimationValueMap> {
+-        if !self.has_active_animation() {
++        if !self.has_active_animation() && !self.has_script_animation_in_effect() {
+             return None;
+         }
+ 
+@@ -1606,6 +1909,10 @@
+         for animation in &self.animations {
+             animation.get_property_declaration_at_time(now, &mut map);
+         }
++        // Tern patch: script animations come later in composite order than CSS animations.
++        for animation in &self.script_animations {
++            animation.add_values_to_map(&mut map);
++        }
+ 
+         Some(map)
+     }
+@@ -1825,6 +2132,11 @@
+             None => continue,
+         };
+ 
++        // Tern patch: a CSS animation canceled from script stays canceled.
++        if animation_state.canceled_css_animation_names.contains(name) {
++            continue;
++        }
++
+         debug!("maybe_start_animations: name={}", name);
+         let duration = style.animation_duration_mod(i).seconds() as f64;
+         if duration == 0. {
+@@ -1907,6 +2219,7 @@
+             current_direction: initial_direction,
+             number_of_animating_properties,
+             is_new: true,
++            play_state_override: None,
+         };
+ 
+         // If we started with a negative delay, make sure we iterate the animation if
+--- a/stylo/stylesheets/rule_parser.rs
++++ b/stylo/stylesheets/rule_parser.rs
+@@ -282,7 +282,9 @@
+             "counter-style" if cfg!(feature = "gecko") => Self::CounterStyle,
+             "media" => Self::Media,
+             "custom-media" if crate::pref!("layout.css.custom-media.enabled") => Self::CustomMedia,
+-            "container" if cfg!(feature = "gecko") => Self::Container,
++            // Tern patch: also in Servo, behind the container-queries preference (Tern sizes
++            // containers in servo-script; upstream stylo parsed `@container` only for Gecko).
++            "container" if cfg!(feature = "gecko") || crate::pref!("layout.css.container-queries.enabled") => Self::Container,
+             "supports" => Self::Supports,
+             "keyframes" => Self::Keyframes(None),
+             "-webkit-keyframes" => Self::Keyframes(Some(VendorPrefix::WebKit)),
+--- a/stylo/traversal.rs
++++ b/stylo/traversal.rs
+@@ -383,7 +383,7 @@
+ 
+         // If we're restyling this element to display:none, throw away all style
+         // data in the subtree, notify the caller to early-return.
+-        if data.styles.is_display_none() {
++        if data.styles.is_display_none() && !tern_in_svg(element) {
+             debug!(
+                 "{:?} style is display:none - clearing data from descendants.",
+                 element
+@@ -443,7 +443,8 @@
+     let mut traverse_children =
+         has_dirty_descendants_for_this_restyle || !propagated_hint.is_empty();
+ 
+-    traverse_children = traverse_children && !data.styles.is_display_none();
++    traverse_children =
++        traverse_children && (!data.styles.is_display_none() || tern_in_svg(element));
+ 
+     // Examine our children, and enqueue the appropriate ones for traversal.
+     if traverse_children {
+@@ -463,6 +464,16 @@
+     }
+ 
+     clear_state_after_traversing(element, data, flags);
++}
++
++/// Tern patch: whether this element is inside an (outer) `<svg>`. Servo hides those from layout
++/// (`svg > * { display: none }`; the SVG is painted as an image), but their computed styles are
++/// needed to make that image.
++fn tern_in_svg<E: TElement>(element: E) -> bool {
++    element.is_svg_element() &&
++        element
++            .parent_element()
++            .is_some_and(|parent| parent.is_svg_element())
+ }
+ 
+ fn clear_state_after_traversing<E>(element: E, data: &mut ElementData, flags: TraversalFlags)

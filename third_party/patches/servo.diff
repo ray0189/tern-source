@@ -1,0 +1,340 @@
+# servo 0.8.0 (crates.io) -> Tern
+--- a/servo/gstreamer_plugin_lists/macos.rs.in
++++ b/servo/gstreamer_plugin_lists/macos.rs.in
+@@ -6,4 +6,6 @@
+ "gstosxvideo",
+ // gst-plugins-bad
+ "gstapplemedia",
++// Tern patch: dav1d (AV1 software decoding; M1/M2 have no AV1 hardware decoder).
++"gstdav1d",
+ ]
+\ No newline at end of file
+--- a/servo/lib.rs
++++ b/servo/lib.rs
+@@ -90,6 +90,8 @@
+ // See <https://github.com/servo/servo/issues/40950>.
+ pub use resources;
+ pub use servo_base::generic_channel::GenericSender;
++// Tern patch: for create_memory_report callbacks.
++pub use servo_base::generic_channel::GenericCallback;
+ pub use servo_base::id::WebViewId;
+ pub use servo_config::opts::{DiagnosticsLogging, DiagnosticsLoggingOption, Opts, OutputOptions};
+ pub use servo_config::prefs::{PrefValue, Preferences, UserAgentPlatform};
+--- a/servo/servo.rs
++++ b/servo/servo.rs
+@@ -668,7 +668,7 @@
+                     );
+                 }
+             },
+-            EmbedderMsg::PromptPermission(webview_id, requested_feature, response_sender) => {
++            EmbedderMsg::PromptPermission(webview_id, requested_feature, origin, response_sender) => {
+                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                     let permission_request = PermissionRequest {
+                         requested_feature,
+@@ -677,13 +677,15 @@
+                             AllowOrDeny::Deny,
+                             self.servo_errors.sender(),
+                         ),
++                        origin,
++                        non_blocking: false,
+                     };
+                     webview
+                         .delegate()
+                         .request_permission(webview, permission_request);
+                 }
+             },
+-            EmbedderMsg::RequestPermission(webview_id, requested_feature, callback) => {
++            EmbedderMsg::RequestPermission(webview_id, requested_feature, origin, callback) => {
+                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                     let permission_request = PermissionRequest {
+                         requested_feature,
+@@ -692,12 +694,22 @@
+                             AllowOrDeny::Deny,
+                             self.servo_errors.sender(),
+                         ),
++                        origin,
++                        non_blocking: true,
+                     };
+                     webview
+                         .delegate()
+                         .request_permission(webview, permission_request);
+                 }
+             },
++            EmbedderMsg::QueryPermission(webview_id, feature, origin, response_sender) => {
++                let decision = self.get_webview_handle(webview_id).and_then(|webview| {
++                    webview
++                        .delegate()
++                        .query_permission(webview, feature, &origin)
++                });
++                let _ = response_sender.send(decision);
++            },
+             EmbedderMsg::RequestGeolocationPosition(webview_id, options, result_sender) => {
+                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                     webview.geolocation_delegate().request_position(
+@@ -786,6 +798,11 @@
+                     None => self.delegate.borrow().show_notification(notification),
+                 }
+             },
++            EmbedderMsg::RequestDownload(webview_id, request) => {
++                if let Some(webview) = self.get_webview_handle(webview_id) {
++                    webview.delegate().request_download(webview, request);
++                }
++            },
+             EmbedderMsg::ShowConsoleApiMessage(webview_id, level, message) => {
+                 match webview_id.and_then(|webview_id| self.get_webview_handle(webview_id)) {
+                     Some(webview) => webview
+@@ -1069,6 +1086,10 @@
+         });
+ 
+         let protocols = Arc::new(protocols);
++        // Tern: service worker routing and the registration store (public profile only).
++        let service_workers = Arc::new(net::service_worker::ServiceWorkerDispatcher::new(
++            opts.config_dir.clone(),
++        ));
+         let (public_resource_threads, private_resource_threads, async_runtime) =
+             new_resource_threads(
+                 devtools_sender.clone(),
+@@ -1079,6 +1100,7 @@
+                 opts.certificate_path.clone(),
+                 opts.ignore_certificate_errors,
+                 protocols.clone(),
++                Some(service_workers.clone()),
+             );
+ 
+         let (private_storage_threads, public_storage_threads) = new_storage_threads(
+@@ -1103,6 +1125,7 @@
+             async_runtime,
+             public_storage_threads.clone(),
+             private_storage_threads.clone(),
++            service_workers,
+         );
+ 
+         net::connector::prewarm_tls();
+@@ -1125,6 +1148,7 @@
+                 private_resource_threads,
+                 public_storage_threads,
+                 private_storage_threads,
++                constellation_proxy.clone(),
+             ),
+             javascript_evaluator: Rc::new(RefCell::new(JavaScriptEvaluator::new(
+                 constellation_proxy.clone(),
+@@ -1157,6 +1181,12 @@
+         WindowGLContext::initialize(display, api, context)
+     }
+ 
++    /// Tern patch: present video decoded in content processes on this process's GPU (CGL
++    /// context shared with WebRender). Run before creating [`Servo`].
++    pub fn initialize_remote_video_presentation(cgl_context: usize, gl3: bool) {
++        WindowGLContext::initialize_remote_presentation(cgl_context, gl3)
++    }
++
+     /// Spin the Servo event loop, which:
+     ///
+     ///   - Performs updates in `Paint`, such as queued pinch zoom events
+@@ -1328,6 +1358,7 @@
+     async_runtime: Box<dyn net_traits::AsyncRuntime>,
+     public_storage_threads: StorageThreads,
+     private_storage_threads: StorageThreads,
++    service_workers: Arc<net::service_worker::ServiceWorkerDispatcher>,
+ ) {
+     // Global configuration options, parsed from the command line.
+     let opts = opts::get();
+@@ -1373,6 +1404,7 @@
+         async_runtime,
+         privileged_urls,
+         wake_lock_provider: Box::new(DefaultWakeLockDelegate),
++        service_worker_net: Some(service_workers),
+     };
+ 
+     let layout_factory = Arc::new(LayoutFactoryImpl());
+@@ -1489,7 +1521,11 @@
+             FetchThread::exit();
+         },
+         UnprivilegedContent::ServiceWorker(content) => {
+-            content.start::<ServiceWorkerManager>();
++            register_system_memory_reporter(&content.mem_profiler_chan());
++            // Tern: keep the process alive while the manager runs.
++            if let Some(manager) = content.start::<ServiceWorkerManager>() {
++                let _ = manager.join();
++            }
+         },
+     }
+ }
+@@ -1584,6 +1620,11 @@
+ fn register_system_memory_reporter_for_event_loop(
+     new_event_loop_info: &NewScriptEventLoopProcessInfo,
+ ) {
++    register_system_memory_reporter(&new_event_loop_info.initial_script_state.memory_profiler_sender);
++}
++
++#[cfg(feature = "multiprocess")]
++fn register_system_memory_reporter(memory_profiler_sender: &profile_traits::mem::ProfilerChan) {
+     // Register the system memory reporter, which will run on its own thread. It never needs to
+     // be unregistered, because as long as the memory profiler is running the system memory
+     // reporter can make measurements.
+@@ -1593,10 +1634,7 @@
+         }
+     })
+     .expect("Could not create memory reporter callback");
+-    new_event_loop_info
+-        .initial_script_state
+-        .memory_profiler_sender
+-        .send(ProfilerMsg::RegisterReporter(
++    memory_profiler_sender.send(ProfilerMsg::RegisterReporter(
+             format!("system-content-{}", std::process::id()),
+             Reporter(callback),
+         ));
+--- a/servo/site_data_manager.rs
++++ b/servo/site_data_manager.rs
+@@ -102,6 +102,7 @@
+     private_storage_threads: StorageThreads,
+     next_cookie_op_id: Cell<u64>,
+     pending_cookie_callbacks: RefCell<FxHashMap<CookieOperationId, CookieOperationCallback>>,
++    constellation_proxy: crate::proxies::ConstellationProxy,
+ }
+ 
+ impl SiteDataManager {
+@@ -110,8 +111,10 @@
+         private_resource_threads: ResourceThreads,
+         public_storage_threads: StorageThreads,
+         private_storage_threads: StorageThreads,
++        constellation_proxy: crate::proxies::ConstellationProxy,
+     ) -> Self {
+         Self {
++            constellation_proxy,
+             public_resource_threads,
+             private_resource_threads,
+             public_storage_threads,
+@@ -121,6 +124,12 @@
+         }
+     }
+ 
++    /// Tern: unregister every service worker (they are part of a site's data) and stop them.
++    pub fn clear_service_workers(&self) {
++        self.constellation_proxy
++            .send(servo_constellation_traits::EmbedderToConstellationMessage::ClearServiceWorkers);
++    }
++
+     /// Return a list of sites that have associated site data.
+     ///
+     /// The returned list is filtered by the provided `storage_types` bitflags.
+@@ -228,9 +237,33 @@
+         }
+     }
+ 
++    /// Tern patch: delete Cache Storage (`caches`) data for `sites`, or for every site with
++    /// `None`, in both public and private storage.
++    pub fn clear_cache_storage(&self, sites: Option<&[&str]>) {
++        self.public_storage_threads.clear_cache_storage(sites);
++        self.private_storage_threads.clear_cache_storage(sites);
++    }
++
++    /// Tern patch: delete every IndexedDB database, public and private.
++    pub fn clear_indexeddb(&self) {
++        self.public_storage_threads.clear_indexeddb();
++        self.private_storage_threads.clear_indexeddb();
++    }
++
+     /// Clears all cookies from both the public and private cookie jars.
+     ///
+     /// An optional callback is provided for async operation.
++    /// Tern patch: third-party cookie policy for public and private browsing. With `block`,
++    /// cross-site requests neither send nor store unpartitioned cookies, except under the
++    /// top-level sites in `allowed_on` (ASCII serializations, e.g. `https://example.com`);
++    /// CHIPS `Partitioned` cookies always work, keyed by the top-level site.
++    pub fn set_third_party_cookie_policy(&self, block: bool, allowed_on: Vec<String>) {
++        self.public_resource_threads
++            .tern_set_third_party_cookie_policy(block, allowed_on.clone());
++        self.private_resource_threads
++            .tern_set_third_party_cookie_policy(block, allowed_on);
++    }
++
+     pub fn clear_cookies(&self, callback: Option<Box<dyn FnOnce()>>) {
+         match callback {
+             None => {
+--- a/servo/webview_delegate.rs
++++ b/servo/webview_delegate.rs
+@@ -23,6 +23,7 @@
+ use url::Url;
+ use webrender_api::units::{DeviceIntPoint, DeviceIntRect, DeviceIntSize};
+ 
++use embedder_traits::DownloadRequest;
+ use crate::proxies::ConstellationProxy;
+ use crate::responders::{AutomaticResponder, OneshotSender, ServoErrorSender};
+ use crate::{RegisterOrUnregister, Servo, WebView, WebViewBuilder};
+@@ -76,6 +77,10 @@
+ pub struct PermissionRequest {
+     pub(crate) requested_feature: PermissionFeature,
+     pub(crate) allow_deny_request: AllowOrDenyRequest,
++    /// Tern patch: ASCII serialization of the origin of the document (or worker) asking.
++    pub(crate) origin: String,
++    /// Tern patch: `false` when the script thread is blocked until this request is answered.
++    pub(crate) non_blocking: bool,
+ }
+ 
+ impl PermissionRequest {
+@@ -84,6 +89,18 @@
+         self.requested_feature
+     }
+ 
++    /// The origin (ASCII serialization, e.g. `https://example.com`) of the document or worker
++    /// requesting the permission. It can differ from the WebView's top-level origin (iframes).
++    pub fn origin(&self) -> &str {
++        &self.origin
++    }
++
++    /// Whether page script keeps running while this request waits for an answer. `false`
++    /// means the requesting script thread is blocked until the request is answered or dropped.
++    pub fn is_non_blocking(&self) -> bool {
++        self.non_blocking
++    }
++
+     /// Grant permission to the web content to access the requested feature.
+     pub fn allow(self) {
+         self.allow_deny_request.allow();
+@@ -592,6 +609,12 @@
+         self.file_picker_request.allow_select_multiple
+     }
+ 
++    /// Tern patch: whether the page asked for directories (`<input webkitdirectory>`). Pass the
++    /// chosen directories to [`Self::select`]; their files are selected recursively.
++    pub fn select_directories(&self) -> bool {
++        self.file_picker_request.select_directories
++    }
++
+     /// Get the currently selected files in this [`FilePicker`]. This is initially the files that
+     /// were previously selected before the picker is opened.
+     pub fn current_paths(&self) -> &[PathBuf] {
+@@ -1031,6 +1054,19 @@
+     /// reading a cached value or querying the user for permission via the user interface.
+     fn request_permission(&self, _webview: WebView, _request: PermissionRequest) {}
+ 
++    /// Tern patch: return the decision the embedder has stored for `feature` requested by
++    /// `origin` (ASCII serialization), without prompting the user. Called synchronously while a
++    /// script thread waits (Permissions API queries, `Notification.permission`), so it must
++    /// answer immediately. `None` (the default) means no stored decision.
++    fn query_permission(
++        &self,
++        _webview: WebView,
++        _feature: PermissionFeature,
++        _origin: &str,
++    ) -> Option<AllowOrDeny> {
++        None
++    }
++
+     /// Request that the embedder supply credentials to use for HTTP authentication.
+     fn request_authentication(
+         &self,
+@@ -1068,6 +1104,12 @@
+ 
+     /// Request to display a notification.
+     fn show_notification(&self, _webview: WebView, _notification: Notification) {}
++
++    /// Tern patch: content should be saved instead of displayed (`Content-Disposition:
++    /// attachment`, a type Servo cannot render, or an `<a download>` link). Servo has already
++    /// aborted the navigation, so the current page stays; the embedder does the transfer.
++    /// The default implementation ignores the request.
++    fn request_download(&self, _webview: WebView, _request: DownloadRequest) {}
+ 
+     /// A console message was logged by content in this [`WebView`].
+     /// <https://developer.mozilla.org/en-US/docs/Web/API/Console_API>

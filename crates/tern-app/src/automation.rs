@@ -361,6 +361,19 @@ impl Script {
                         });
                     }
                 },
+                "screenshot-now" => {
+                    // The frame on screen right now ("screenshot" waits for the page to settle,
+                    // which a running animation never does).
+                    use servo::RenderingContext;
+                    let size = browser.offscreen.size();
+                    let rect = servo::DeviceIntRect::from_size(servo::DeviceIntSize::new(size.width as i32, size.height as i32));
+                    if let Some(img) = browser.offscreen.read_to_image(rect) {
+                        let (w, h) = (img.width(), img.height());
+                        let mut out = format!("P6\n# scale={}\n{w} {h}\n255\n", browser.scale).into_bytes();
+                        out.extend(img.pixels().flat_map(|p| [p[0], p[1], p[2]]));
+                        let _ = std::fs::write(arg, out);
+                    }
+                },
                 "screenshot" => {
                     // Reads pixels straight from Servo's compositor (works with the display off).
                     if let Some(webview) = browser.active_webview() {

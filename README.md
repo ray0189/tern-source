@@ -13,10 +13,10 @@ A fast, private web browser written in Rust on the Servo engine. No Chromium ins
   <img alt="Licence MPL-2.0" src="https://img.shields.io/badge/licence-MPL--2.0-teal">
   <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%20(Apple%20Silicon)-lightgrey">
   <img alt="Engine" src="https://img.shields.io/badge/engine-Servo%200.8-orange">
-  <img alt="Status" src="https://img.shields.io/badge/status-pre--release-yellow">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.3.0-teal">
 </p>
 
-> **Status:** v0.3.0-rc.1, a pre-release. Tern is usable as a daily browser on most sites;
+> **Status:** v0.3.0. Tern is usable as a daily browser on most sites;
 > some (YouTube playback, DRM video) don't work yet. See [ROADMAP.md](ROADMAP.md) for what's
 > next, including the **Windows and Linux ports**: contributions welcome.
 
@@ -130,8 +130,10 @@ TERN_TEST_SCRIPT=script.txt ./target/release/tern --profile /tmp/tern-test
 
 Tern is a small project and help is very welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md)
 and the issues labelled **good first issue** or **help wanted**. Engine changes live in
-`third_party/` and every patch is documented in [third_party/PATCHES.md](third_party/PATCHES.md);
-fixes that belong in Servo should also go upstream.
+`third_party/` and every patch is documented in [third_party/PATCHES.md](third_party/PATCHES.md),
+with exact diffs in [third_party/patches/](third_party/patches/). Much of Tern's code is AI-assisted;
+[Servo's AI policy](https://book.servo.org/policy/ai-usage.html) does not accept such code, so do not
+submit it upstream.
 
 Security issues: please see [SECURITY.md](SECURITY.md) instead of opening a public issue.
 

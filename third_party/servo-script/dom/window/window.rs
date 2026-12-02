@@ -4004,11 +4004,20 @@ impl Window {
             }
         }
 
+        // Tern patch: descendants of inline SVGs whose computed style changed (transitions).
+        for address in crate::tern_compositor::take_svg_changes() {
+            let node = unsafe {
+                from_untrusted_node_address(UntrustedNodeAddress(address as *const std::ffi::c_void))
+            };
+            SVGSVGElement::tern_subtree_changed(cx.no_gc(), &node);
+        }
+
         for node in pending_svg_element_for_serialization.into_iter() {
             let node = unsafe { from_untrusted_node_address(node) };
             let svg = node.downcast::<SVGSVGElement>().unwrap();
-            svg.serialize_and_cache_subtree(cx);
-            node.dirty(cx.no_gc(), NodeDamage::Other);
+            if svg.serialize_and_cache_subtree(cx) {
+                node.dirty(cx.no_gc(), NodeDamage::Other);
+            }
         }
     }
 

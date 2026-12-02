@@ -159,6 +159,8 @@ pub(crate) enum ReplacedContentKind {
     Canvas(CanvasInfo),
     Video(VideoInfo),
     SVGElement {
+        /// Tern patch: earlier images, painted while `vector_image` is being made.
+        tern_previous: Vec<VectorImage>,
         vector_image: Option<VectorImage>,
         has_viewbox: bool,
     },
@@ -309,6 +311,25 @@ impl ReplacedContents {
             Some(svg_source_result) => svg_source_result.ok(),
         };
 
+        // Tern patch: the subtree changed. Keep showing the current image and have script make
+        // a new one (it waits for one already being made).
+        if svg_data.tern_stale && svg_source.is_some() {
+            context
+                .image_resolver
+                .queue_svg_element_for_serialization(node);
+        }
+        let mut tern_previous = Vec::new();
+        for url in svg_data.tern_previous {
+            if let Ok(Image::Vector(image)) = context.image_resolver.get_cached_image_for_url(
+                node.opaque(),
+                url,
+                LayoutImageDestination::BoxTreeConstruction,
+                InternalRequest::Yes,
+            ) {
+                tern_previous.push(image);
+            }
+        }
+
         let cached_image = svg_source.and_then(|svg_source| {
             context
                 .image_resolver
@@ -322,16 +343,16 @@ impl ReplacedContents {
         });
 
         let vector_image = cached_image.map(|image| match image {
-            Image::Vector(mut vector_image) => {
-                vector_image.svg_id = Some(svg_data.svg_id);
-                vector_image
-            },
+            // Tern patch: script drops replaced images itself (no `svg_id`), once they are
+            // no longer painted.
+            Image::Vector(vector_image) => vector_image,
             _ => unreachable!("SVG element can't contain a raster image."),
         });
 
         (
             ReplacedContentKind::SVGElement {
                 vector_image,
+                tern_previous,
                 has_viewbox: svg_data.view_box.is_some(),
             },
             natural_size,
@@ -625,9 +646,10 @@ impl ReplacedContents {
             },
             ReplacedContentKind::SVGElement {
                 vector_image,
+                tern_previous,
                 has_viewbox,
             } => {
-                let Some(vector_image) = vector_image else {
+                let Some(vector_image) = vector_image.as_ref().or(tern_previous.first()) else {
                     return vec![];
                 };
 
@@ -665,6 +687,16 @@ impl ReplacedContents {
                         tag.node,
                         vector_image.svg_id,
                     )
+                    .or_else(|| {
+                        tern_previous.iter().find_map(|image| {
+                            layout_context.image_resolver.rasterize_vector_image(
+                                image.id,
+                                raster_size,
+                                tag.node,
+                                None,
+                            )
+                        })
+                    })
                     .and_then(|image| image.id)
                     .map(|image_key| {
                         Fragment::Image(Arc::new(ImageFragment {

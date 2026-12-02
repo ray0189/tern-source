@@ -52,3 +52,4 @@ whether it is an upstream Servo limitation, a Tern gap, or a deliberate policy, 
 | Session cookies survive restart | — | Policy | Tern restores sessions by default (like Chrome/Firefox in that mode). |
 | Single-process mode is unsandboxed | P2 | Policy | `--single-process` (or the multiprocess setting off) runs web content in the browser process; Tern prints a warning. |
 | Container queries: partial CSSOM | P3 | Tern gap | `@container` works (size queries, named containers, shorthand); `CSSContainerRule` has `conditionText` but not `containerName`/`containerQuery`; style queries (`style(...)`) follow stylo. First paint of a container's subtree evaluates queries as unknown until the follow-up layout in the same frame. |
+| Inline SVG changed every frame | P3 | Tern gap | Updates about 15 times a second and uses about 33% CPU |

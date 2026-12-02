@@ -1230,6 +1230,44 @@ impl ImageCache for ImageCacheImpl {
         store.remove_loaded_image(url, origin, cors_setting);
     }
 
+    fn tern_vector_image_ready(&self, url: &ServoUrl, origin: &ImmutableOrigin) -> bool {
+        let store = self.store.lock();
+        match store.completed_loads.get(&(url.clone(), origin.clone(), None)) {
+            Some(load) => match &load.image_response {
+                ImageResponse::Loaded(Image::Vector(image), _) => store
+                    .rasterized_vector_images
+                    .iter()
+                    .any(|((id, _), task)| *id == image.id && task.result.is_some()),
+                ImageResponse::MetadataLoaded(..) => false,
+                _ => true,
+            },
+            None => false,
+        }
+    }
+
+    fn tern_evict_vector_image(&self, url: &ServoUrl, origin: &ImmutableOrigin) {
+        let mut store = self.store.lock();
+        let id = match store.completed_loads.get(&(url.clone(), origin.clone(), None)) {
+            Some(load) => match &load.image_response {
+                ImageResponse::Loaded(Image::Vector(image), _) => Some(image.id),
+                _ => None,
+            },
+            None => None,
+        };
+        store.remove_loaded_image(url, origin, &None);
+        let Some(id) = id else { return };
+        store.vector_images.remove(&id);
+        let sizes: Vec<_> = store
+            .rasterized_vector_images
+            .keys()
+            .filter(|(image_id, _)| *image_id == id)
+            .map(|(_, size)| *size)
+            .collect();
+        for size in sizes {
+            store.remove_rasterized_vector_image(&id, &size);
+        }
+    }
+
     fn evict_rasterized_image(&self, svg_id: &Uuid) {
         let mut store = self.store.lock();
         if let Some(mapped_image_id) = self.svg_id_image_id_map.lock().remove(svg_id) {

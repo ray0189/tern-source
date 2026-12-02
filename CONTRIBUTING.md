@@ -33,8 +33,9 @@ Thanks for helping. Tern is a Rust browser on the [Servo](https://servo.org) eng
 - **Never weaken security:** the sandbox, certificate validation, CORS, CSP and origin
   isolation stay on. Don't bypass site protections (bot checks, DRM, stream attestation).
 - **Validate new IPC** between the browser and content processes.
-- **Engine patches** go in `third_party/` with a section in `PATCHES.md`; if the fix belongs
-  in Servo, open an upstream PR too.
+- **Engine patches** go in `third_party/` with a section in `PATCHES.md`; run
+  `tools/make-patches.py` after. Do not send AI-assisted code to Servo
+  ([policy](https://book.servo.org/policy/ai-usage.html)).
 - **Measure performance changes** with `tests/bench/run.py` against the last release and
   include the numbers in your PR. Regressions are not merged.
 

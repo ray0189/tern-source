@@ -1,0 +1,505 @@
+# servo-storage 0.8.0 (crates.io) -> Tern
+--- a/servo-storage/cache_storage.rs
++++ b/servo-storage/cache_storage.rs
+@@ -8,13 +8,11 @@
+ use std::thread;
+ 
+ use log::error;
+-use net_traits::request::Request;
+-use net_traits::response::Response;
+ use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
+ use servo_url::ImmutableOrigin;
+ use storage_traits::cache_storage::{
+-    CacheStorageError, CacheStorageThreadHandle, CacheStorageThreadMessage,
+-    CacheStorageThreadResponse,
++    CacheQuery, CacheStorageError, CacheStorageThreadHandle, CacheStorageThreadMessage,
++    CacheStorageThreadResponse, CachedRequest, CachedResponse,
+ };
+ use storage_traits::client_storage::StorageProxyMap;
+ 
+@@ -52,149 +50,250 @@
+     ) -> Result<bool, CacheStorageError<Self::Error>>;
+ }
+ 
++/// Tern patch: a cache is a list of stored (request, response) pairs, in insertion order.
+ /// <https://w3c.github.io/ServiceWorker/#dfn-request-response-list>
+-pub struct RequestResponseList {
+-    /// A list of tuples consisting of a request (a request) and a response (a response)
+-    pub list: Vec<(Request, Response)>,
+-}
++type RequestResponseList = Vec<(CachedRequest, CachedResponse)>;
+ 
++/// Tern patch: Cache Storage with request/response storage, matching and persistence.
++/// The map is written to `storage_dir/caches.postcard` after every change (absent for
++/// in-memory storage).
+ pub struct MemCacheStorageEngine {
+-    /// <https://w3c.github.io/ServiceWorker/#dfn-name-to-cache-map>
+-    name_to_cache_map: HashMap<(ImmutableOrigin, String), RequestResponseList>,
++    /// <https://w3c.github.io/ServiceWorker/#dfn-name-to-cache-map>, per origin, in creation order.
++    name_to_cache_map: Vec<((ImmutableOrigin, String), RequestResponseList)>,
++    storage_file: Option<PathBuf>,
+ }
+ 
++/// Upper bound on what one origin may store (bytes of bodies + headers), like a quota.
++const MAX_BYTES_PER_ORIGIN: usize = 256 * 1024 * 1024;
++
++fn strip_fragment(url: &str) -> &str {
++    url.split('#').next().unwrap_or(url)
++}
++
++fn strip_query(url: &str) -> &str {
++    let url = strip_fragment(url);
++    url.split('?').next().unwrap_or(url)
++}
++
++fn header<'a>(headers: &'a [(String, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
++    headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_slice())
++}
++
++/// <https://w3c.github.io/ServiceWorker/#request-matches-cached-item-algorithm>
++fn request_matches(query: &CacheQuery, stored: &CachedRequest, response: &CachedResponse) -> bool {
++    if !query.ignore_method && !query.request.method.eq_ignore_ascii_case("GET") {
++        return false;
++    }
++    let (a, b) = if query.ignore_search {
++        (strip_query(&query.request.url), strip_query(&stored.url))
++    } else {
++        (strip_fragment(&query.request.url), strip_fragment(&stored.url))
++    };
++    if a != b {
++        return false;
++    }
++    if query.ignore_vary {
++        return true;
++    }
++    let Some(vary) = header(&response.headers, "vary") else { return true };
++    for name in String::from_utf8_lossy(vary).split(',').map(str::trim).filter(|n| !n.is_empty()) {
++        if name == "*" {
++            return false;
++        }
++        if header(&query.request.headers, name) != header(&stored.headers, name) {
++            return false;
++        }
++    }
++    true
++}
++
++fn entry_size(entry: &(CachedRequest, CachedResponse)) -> usize {
++    let h = |hs: &[(String, Vec<u8>)]| hs.iter().map(|(n, v)| n.len() + v.len()).sum::<usize>();
++    entry.0.url.len() + h(&entry.0.headers) + entry.1.body.len() + h(&entry.1.headers) + entry.1.url.len()
++}
++
++impl MemCacheStorageEngine {
++    fn new(storage_file: Option<PathBuf>) -> Self {
++        let name_to_cache_map = storage_file
++            .as_ref()
++            .and_then(|f| std::fs::read(f).ok())
++            .and_then(|bytes| postcard::from_bytes(&bytes).ok())
++            .unwrap_or_default();
++        MemCacheStorageEngine { name_to_cache_map, storage_file }
++    }
++
++    fn persist(&self) {
++        let Some(file) = &self.storage_file else { return };
++        match postcard::to_allocvec(&self.name_to_cache_map) {
++            Ok(bytes) => {
++                // Write-then-rename so a crash never leaves a truncated store.
++                let tmp = file.with_extension("tmp");
++                if std::fs::write(&tmp, bytes).is_ok() {
++                    let _ = std::fs::rename(&tmp, file);
++                }
++            },
++            Err(e) => error!("CacheStorage: could not serialize caches: {e:?}"),
++        }
++    }
++
++    fn cache(&self, origin: &ImmutableOrigin, name: &str) -> Option<&RequestResponseList> {
++        self.name_to_cache_map
++            .iter()
++            .find(|((o, n), _)| o == origin && n == name)
++            .map(|(_, list)| list)
++    }
++
++    fn cache_mut(&mut self, origin: &ImmutableOrigin, name: &str) -> Option<&mut RequestResponseList> {
++        self.name_to_cache_map
++            .iter_mut()
++            .find(|((o, n), _)| o == origin && n == name)
++            .map(|(_, list)| list)
++    }
++
++    fn origin_bytes(&self, origin: &ImmutableOrigin) -> usize {
++        self.name_to_cache_map
++            .iter()
++            .filter(|((o, _), _)| o == origin)
++            .flat_map(|(_, list)| list.iter())
++            .map(entry_size)
++            .sum()
++    }
++
++    /// <https://w3c.github.io/ServiceWorker/#cache-matchall> parallel steps.
++    fn match_all(
++        &self,
++        origin: &ImmutableOrigin,
++        cache_name: Option<&str>,
++        query: Option<&CacheQuery>,
++    ) -> Result<Vec<CachedResponse>, String> {
++        let lists: Vec<&RequestResponseList> = match cache_name {
++            Some(name) => vec![self.cache(origin, name).ok_or("no such cache")?],
++            None => self
++                .name_to_cache_map
++                .iter()
++                .filter(|((o, _), _)| o == origin)
++                .map(|(_, l)| l)
++                .collect(),
++        };
++        let mut out = Vec::new();
++        for list in lists {
++            for (req, resp) in list {
++                if query.is_none_or(|q| request_matches(q, req, resp)) {
++                    out.push(resp.clone());
++                }
++            }
++            // CacheStorage.match returns the first match in cache-creation order.
++            if cache_name.is_none() && !out.is_empty() {
++                break;
++            }
++        }
++        Ok(out)
++    }
++
++    /// <https://w3c.github.io/ServiceWorker/#batch-cache-operations-algorithm> (put).
++    fn put_all(
++        &mut self,
++        origin: &ImmutableOrigin,
++        cache_name: &str,
++        entries: Vec<(CachedRequest, CachedResponse)>,
++    ) -> Result<(), String> {
++        let added: usize = entries.iter().map(entry_size).sum();
++        if self.origin_bytes(origin) + added > MAX_BYTES_PER_ORIGIN {
++            return Err("QuotaExceededError".into());
++        }
++        let list = self.cache_mut(origin, cache_name).ok_or("no such cache")?;
++        for (request, response) in entries {
++            // Remove existing entries matching this request (Vary ignored, per spec).
++            let query = CacheQuery { request: request.clone(), ignore_search: false, ignore_method: false, ignore_vary: true };
++            list.retain(|(r, s)| !request_matches(&query, r, s));
++            list.push((request, response));
++        }
++        self.persist();
++        Ok(())
++    }
++
++    fn delete_entries(&mut self, origin: &ImmutableOrigin, cache_name: &str, query: &CacheQuery) -> Result<bool, String> {
++        let Some(list) = self.cache_mut(origin, cache_name) else { return Ok(false) };
++        let before = list.len();
++        list.retain(|(r, s)| !request_matches(query, r, s));
++        let removed = list.len() != before;
++        if removed {
++            self.persist();
++        }
++        Ok(removed)
++    }
++
++    fn clear_for_sites(&mut self, sites: Option<&[String]>) {
++        let before = self.name_to_cache_map.len();
++        self.name_to_cache_map.retain(|((origin, _), _)| {
++            let Some(sites) = sites else { return false };
++            let host = match origin {
++                ImmutableOrigin::Tuple(_, host, _) => host.to_string(),
++                ImmutableOrigin::Opaque(_) => return true,
++            };
++            !sites.iter().any(|site| host == *site || host.ends_with(&format!(".{site}")))
++        });
++        if self.name_to_cache_map.len() != before {
++            self.persist();
++        }
++    }
++
++    fn cache_names(&self, origin: &ImmutableOrigin) -> Vec<String> {
++        self.name_to_cache_map.iter().filter(|((o, _), _)| o == origin).map(|((_, n), _)| n.clone()).collect()
++    }
++}
++
+ impl CacheStorageEngine for MemCacheStorageEngine {
+     type Error = ();
+ 
+     /// <https://w3c.github.io/ServiceWorker/#cache-storage-has>
+-    /// The parallel steps.
+-    fn has_cache(
+-        &mut self,
+-        origin: ImmutableOrigin,
+-        cache_name: &str,
+-    ) -> Result<bool, CacheStorageError<Self::Error>> {
+-        // Step 2.1:For each key → value of the relevant name to cache map:
+-        // Step 2.1.1: If cacheName matches key, resolve promise with true and abort these steps.
+-        // Step 2.2: Resolve promise with false.
+-        // Note: promise resolved in the callback in CacheStorage.
+-        Ok(self
+-            .name_to_cache_map
+-            .contains_key(&(origin, cache_name.to_string())))
++    fn has_cache(&mut self, origin: ImmutableOrigin, cache_name: &str) -> Result<bool, CacheStorageError<Self::Error>> {
++        Ok(self.cache(&origin, cache_name).is_some())
+     }
+ 
+     /// <https://w3c.github.io/ServiceWorker/#cache-storage-open>
+-    /// The parallel steps.
+     fn open_cache(
+         &mut self,
+         origin: ImmutableOrigin,
+         cache_name: String,
+         proxy_map: &StorageProxyMap,
+     ) -> Result<(), CacheStorageError<Self::Error>> {
+-        // Step 2.1: For each key → value of the relevant name to cache map:
+-        // Step 2.1.1: If cacheName matches key, then:
+-        // Resolve promise with a new Cache object that represents value.
+-        // Note: promise resolved in script.
+-        if self
+-            .name_to_cache_map
+-            .contains_key(&(origin.clone(), cache_name.clone()))
+-        {
+-            // Step 2.1.2: Abort these steps.
++        if self.cache(&origin, &cache_name).is_some() {
+             return Ok(());
+         }
+-
+-        // Step 2.2: Let cache be a new request response list.
+-        let cache = RequestResponseList { list: Vec::new() };
+-
+-        // Step 2.3: Set the relevant name to cache map[cacheName] to cache.
+-        // If this cache write operation failed due to exceeding the granted quota limit,
+-        // reject promise with a QuotaExceededError and abort these steps.
+-        // Note: there are no quota checks storage side at this point.
+-        let Ok(response) = proxy_map
+-            .handle
+-            .create_database(proxy_map.bottle_id, cache_name.clone())
+-            .recv()
+-        else {
++        let Ok(response) = proxy_map.handle.create_database(proxy_map.bottle_id, cache_name.clone()).recv() else {
+             return Err(CacheStorageError::Internal(()));
+         };
+         if response.is_err() {
+             return Err(CacheStorageError::Internal(()));
+         }
+-        self.name_to_cache_map.insert((origin, cache_name), cache);
+-
+-        // Step 2.4: Resolve promise with a new Cache object that represents cache.
+-        // Note: promise resolved in script.
++        self.name_to_cache_map.push(((origin, cache_name), Vec::new()));
++        self.persist();
+         Ok(())
+     }
+ 
+     /// <https://w3c.github.io/ServiceWorker/#cache-keys>
+-    /// The parallel steps.
+-    fn keys(
+-        &mut self,
+-        origin: ImmutableOrigin,
+-        cache_name: &str,
+-    ) -> Result<Vec<String>, CacheStorageError<Self::Error>> {
+-        // Step 5.1: Let requests be an empty list.
+-        let mut requests: Vec<String> = Vec::new();
+-
+-        // Step 5.2: If the optional argument request is omitted, then:
+-        // Step 5.2.1: For each requestResponse of the relevant request response list:
+-        let Some(relevant_cache) = self
+-            .name_to_cache_map
+-            .get(&(origin, cache_name.to_string()))
+-        else {
++    fn keys(&mut self, origin: ImmutableOrigin, cache_name: &str) -> Result<Vec<String>, CacheStorageError<Self::Error>> {
++        let Some(list) = self.cache(&origin, cache_name) else {
+             return Err(CacheStorageError::Internal(()));
+         };
+-        // Step 5.2.2: Add requestResponse’s request to requests.
+-        for (request, _response) in &relevant_cache.list {
+-            requests.push(request.url().to_string());
+-        }
+-
+-        // Step 5.3: Else:
+-        // Note: implementing this steps depends on Query Cache; todo.
+-
+-        Ok(requests)
++        Ok(list.iter().map(|(request, _)| request.url.clone()).collect())
+     }
+ 
+     /// <https://w3c.github.io/ServiceWorker/#dom-cachestorage-delete>
+-    /// The "running the algorithm specified in has" part, and the parallel steps.
+     fn delete_cache(
+         &mut self,
+         origin: ImmutableOrigin,
+         cache_name: &str,
+         proxy: &StorageProxyMap,
+     ) -> Result<bool, CacheStorageError<Self::Error>> {
+-        // Step 1: Let promise be the result of running the algorithm specified in has(cacheName) method with cacheName.
+-        // Step 2: Return the result of reacting to promise with a fulfillment handler that,
+-        // when called with argument cacheExists,
+-        // performs the following substeps:
+-        // Note: skipping th promise here.
+-
+-        // Step 2.1: If cacheExists is false, then:
+-        // Step 2.1.1: Resolve promise with false.
+-        // Note: done below using return value from `is_some`.
+-
+-        // Step 2.3: Run the following substeps in parallel:
+-        // Step 2.3.1: Remove the relevant name to cache map[cacheName].
+-        let has = self
+-            .name_to_cache_map
+-            .remove(&(origin, cache_name.to_string()))
+-            .is_some();
+-
++        let before = self.name_to_cache_map.len();
++        self.name_to_cache_map.retain(|((o, n), _)| !(o == &origin && n == cache_name));
++        let has = self.name_to_cache_map.len() != before;
+         if has {
+-            let Ok(response) = proxy
+-                .handle
+-                .delete_database(proxy.bottle_id, cache_name.to_string())
+-                .recv()
+-            else {
+-                return Err(CacheStorageError::Internal(()));
+-            };
+-            if response.is_err() {
+-                return Err(CacheStorageError::Internal(()));
+-            }
++            let _ = proxy.handle.delete_database(proxy.bottle_id, cache_name.to_string()).recv();
++            self.persist();
+         }
+-
+-        // Step 2.3.2: Resolve promise with true.
+-        // Note: promise resolved in script.
+         Ok(has)
+     }
+ }
+@@ -229,9 +328,7 @@
+             .spawn(move || {
+                 // Keep temp_dir alive while the thread runs.
+                 let _ = temp_dir;
+-                let engine = MemCacheStorageEngine {
+-                    name_to_cache_map: Default::default(),
+-                };
++                let engine = MemCacheStorageEngine::new(Some(storage_dir.join("caches.postcard")));
+                 let mut cache_storage_thread =
+                     CacheStorageThread::new(sender_clone, generic_receiver, engine);
+                 cache_storage_thread.start();
+@@ -242,22 +339,19 @@
+     }
+ }
+ 
+-struct CacheStorageThread<E: CacheStorageEngine> {
++struct CacheStorageThread {
+     receiver: GenericReceiver<CacheStorageThreadMessage>,
+     // Note: a sender to self might be required later for the storage engine.
+     _sender: GenericSender<CacheStorageThreadMessage>,
+-    engine: E,
++    engine: MemCacheStorageEngine,
+ }
+ 
+-impl<E> CacheStorageThread<E>
+-where
+-    E: CacheStorageEngine,
+-{
++impl CacheStorageThread {
+     pub fn new(
+         _sender: GenericSender<CacheStorageThreadMessage>,
+         receiver: GenericReceiver<CacheStorageThreadMessage>,
+-        engine: E,
+-    ) -> CacheStorageThread<E> {
++        engine: MemCacheStorageEngine,
++    ) -> CacheStorageThread {
+         CacheStorageThread {
+             _sender,
+             receiver,
+@@ -335,6 +429,25 @@
+                     {
+                         error!("Failed to send response to script for DeleteCache message.");
+                     }
++                },
++                CacheStorageThreadMessage::MatchAll { cache_name, query, callback, origin } => {
++                    let result = self.engine.match_all(&origin, cache_name.as_deref(), query.as_ref());
++                    let _ = callback.send(CacheStorageThreadResponse::MatchAllResult(result));
++                },
++                CacheStorageThreadMessage::PutAll { cache_name, entries, callback, origin } => {
++                    let result = self.engine.put_all(&origin, &cache_name, entries);
++                    let _ = callback.send(CacheStorageThreadResponse::PutAllResult(result));
++                },
++                CacheStorageThreadMessage::DeleteEntries { cache_name, query, callback, origin } => {
++                    let result = self.engine.delete_entries(&origin, &cache_name, &query);
++                    let _ = callback.send(CacheStorageThreadResponse::DeleteEntriesResult(result));
++                },
++                CacheStorageThreadMessage::CacheNames { callback, origin } => {
++                    let _ = callback.send(CacheStorageThreadResponse::CacheNamesResult(Ok(self.engine.cache_names(&origin))));
++                },
++                CacheStorageThreadMessage::ClearForSites(sites, sender) => {
++                    self.engine.clear_for_sites(sites.as_deref());
++                    let _ = sender.send(());
+                 },
+                 CacheStorageThreadMessage::Exit(sender) => {
+                     let _ = sender.send(());
+--- a/servo-storage/client_storage.rs
++++ b/servo-storage/client_storage.rs
+@@ -50,6 +50,8 @@
+         permission_granted: bool,
+     ) -> Result<bool, String>;
+     fn estimate(&mut self, origin: ImmutableOrigin) -> Result<(u64, u64), String>;
++    /// Tern patch: delete all IndexedDB databases; returns how many.
++    fn clear_indexeddb(&mut self) -> usize;
+ }
+ 
+ struct SqliteEngine {
+@@ -421,6 +423,32 @@
+ }
+ 
+ impl RegistryEngine for SqliteEngine {
++    fn clear_indexeddb(&mut self) -> usize {
++        let identifier = StorageIdentifier::IndexedDB.as_str().to_owned();
++        let paths: Vec<String> = {
++            let Ok(mut stmt) = self.connection.prepare(
++                "SELECT d.path FROM directories d JOIN databases db ON d.database_id = db.id \
++                 JOIN bottles b ON db.bottle_id = b.id WHERE b.identifier = ?1;",
++            ) else {
++                return 0;
++            };
++            stmt.query_map([&identifier], |row| row.get::<_, String>(0))
++                .map(|rows| rows.flatten().collect())
++                .unwrap_or_default()
++        };
++        let deleted = self
++            .connection
++            .execute(
++                "DELETE FROM databases WHERE bottle_id IN (SELECT id FROM bottles WHERE identifier = ?1);",
++                [&identifier],
++            )
++            .unwrap_or(0);
++        for path in paths {
++            let _ = std::fs::remove_dir_all(&path);
++        }
++        deleted
++    }
++
+     type Error = rusqlite::Error;
+ 
+     /// Create a database for the indexedDB endpoint.
+@@ -776,6 +804,9 @@
+                 },
+                 ClientStorageThreadMessage::Estimate { origin, sender } => {
+                     let _ = sender.send(self.engine.estimate(origin));
++                },
++                ClientStorageThreadMessage::ClearIndexedDB { sender } => {
++                    let _ = sender.send(self.engine.clear_indexeddb());
+                 },
+                 ClientStorageThreadMessage::Exit(sender) => {
+                     let _ = sender.send(());
+--- a/servo-storage/indexeddb/mod.rs
++++ b/servo-storage/indexeddb/mod.rs
+@@ -1130,6 +1130,12 @@
+                         });
+                     }
+                 },
++                IndexedDBThreadMsg::ClearAll(sender) => {
++                    self.connection_queues.clear();
++                    self.connections.clear();
++                    self.databases.clear();
++                    let _ = sender.send(());
++                },
+                 IndexedDBThreadMsg::CollectMemoryReport(sender) => {
+                     let reports = self.collect_memory_reports();
+                     sender.send(ProcessReports::new(reports));

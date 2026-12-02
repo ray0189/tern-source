@@ -1,0 +1,763 @@
+# servo-script-bindings 0.8.0 (crates.io) -> Tern
+--- a/servo-script-bindings/codegen/Bindings.conf
++++ b/servo-script-bindings/codegen/Bindings.conf
+@@ -98,11 +98,11 @@
+ },
+ 
+ 'CacheStorage': {
+-    'cx': ['Has', 'Open', 'Delete'],
++    'cx': ['Has', 'Open', 'Delete', 'Match', 'Keys'],
+ },
+ 
+ 'Cache': {
+-    'cx': ['Keys'],
++    'cx': ['Keys', 'Match', 'MatchAll', 'Add', 'AddAll', 'Put', 'Delete'],
+ },
+ 
+ 'CanvasRenderingContext2D': {
+@@ -118,6 +118,10 @@
+     'cx': ['PostMessage', 'PostMessage_'],
+ },
+ 
++'Clients': {
++    'cx': ['Get', 'MatchAll', 'OpenWindow', 'Claim'],
++},
++
+ 'Clipboard': {
+     'realm': ['ReadText', 'WriteText'],
+ },
+@@ -263,6 +267,7 @@
+     'additionalTraits': ["crate::interfaces::DocumentHelpers"],
+     'cx': [
+         'AdoptNode',
++        'GetAnimations',
+         'Anchors',
+         'Append',
+         'Applets',
+@@ -398,6 +403,7 @@
+     'cx': [
+         'After',
+         'Animate',
++        'GetAnimations',
+         'Append',
+         'AttachShadow',
+         'Attributes',
+@@ -505,6 +511,14 @@
+     'cx_no_gc': ['Loaded'],
+ },
+ 
++'ExtendableEvent': {
++    'cx': ['WaitUntil'],
++},
++
++'FetchEvent': {
++    'cx': ['RespondWith', 'PreloadResponse', 'Handled'],
++},
++
+ 'FontFaceSet': {
+     'cx': ['Add', 'Load', 'Ready', 'Clear', 'Size'],
+ },
+@@ -896,8 +910,19 @@
+     'no_gc': ['Disconnect', 'Observe', 'Unobserve'],
+ },
+ 
++'Animation': {
++    'cx': ['Ready', 'Finished', 'Play', 'Pause', 'Cancel', 'Finish', 'Reverse',
++           'UpdatePlaybackRate'],
++    'implicitCxSetters': True,
++},
++
++'AnimationEffect': {
++    'cx': ['UpdateTiming'],
++},
++
+ 'KeyframeEffect': {
+-    'cx': ['GetKeyframes', 'SetKeyframes']
++    'cx': ['GetKeyframes', 'SetKeyframes'],
++    'implicitCxSetters': True,
+ },
+ 
+ 'LargestContentfulPaint': {
+@@ -976,7 +1001,7 @@
+ },
+ 
+ 'Navigator': {
+-    'cx': ['Bluetooth', 'Credentials', 'Clipboard', 'Geolocation', 'Gpu', 'MimeTypes', 'Languages', 'SendBeacon', 'ServiceWorker', 'Servo',
++    'cx': ['MediaCapabilities', 'Bluetooth', 'Credentials', 'Clipboard', 'Geolocation', 'Gpu', 'MimeTypes', 'Languages', 'SendBeacon', 'ServiceWorker', 'Servo',
+         'Storage', 'Plugins', 'UserActivation', 'WakeLock', 'Xr', 'MediaDevices', 'MediaSession', 'Permissions', 'GetGamepads'],
+ },
+ 
+@@ -984,6 +1009,10 @@
+     'realm': ['Request'],
+ },
+ 
++'MediaCapabilities': {
++    'cx': ['DecodingInfo', 'EncodingInfo'],
++},
++
+ 'Node': {
+     'cx': ['AppendChild', 'ChildNodes', 'CloneNode', 'InsertBefore', 'Normalize', 'RemoveChild', 'ReplaceChild', 'SetNodeValue', 'SetTextContent'],
+     'no_gc': ['CompareDocumentPosition'],
+@@ -1147,15 +1176,17 @@
+ },
+ 
+ 'ServiceWorkerContainer': {
+-    'realm': ['GetRegistration', 'Register'],
++    'realm': ['GetRegistration', 'GetRegistrations', 'Register'],
++    'cx': ['Ready', 'StartMessages'],
+ },
+ 
+ 'ServiceWorkerGlobalScope': {
+     'additionalTraits': ["crate::interfaces::HasOrigin"],
++    'cx': ['Clients', 'Registration', 'ServiceWorker', 'SkipWaiting'],
+ },
+ 
+ 'ServiceWorkerRegistration': {
+-    'cx': ['Cookies', 'NavigationPreload', 'Unregister'],
++    'cx': ['Cookies', 'NavigationPreload', 'Unregister', 'Update'],
+ },
+ 
+ 'ServoInternals': {
+@@ -1290,6 +1321,14 @@
+ 
+ 'TrustedTypePolicyFactory': {
+     'cx': ['CreatePolicy', 'EmptyHTML', 'EmptyScript', 'IsHTML', 'IsScript', 'IsScriptURL'],
++},
++
++'MediaSource': {
++    'cx': ['AddSourceBuffer'],
++},
++
++'SourceBuffer': {
++    'cx': ['Buffered'],
+ },
+ 
+ 'URL': {
+--- a/servo-script-bindings/codegen/codegen.py
++++ b/servo-script-bindings/codegen/codegen.py
+@@ -100,6 +100,12 @@
+ CONSTRUCT_HOOK_NAME = '_constructor'
+ HASINSTANCE_HOOK_NAME = '_hasInstance'
+ 
++def rust_fn_ident(name: str) -> str:
++    """Tern patch: WebIDL method names that are Rust keywords (e.g. Cache.match) become raw
++    identifiers for the generated extern functions."""
++    return f"r#{name}" if name in RUST_KEYWORDS else name
++
++
+ RUST_KEYWORDS = {
+     "abstract",
+     "alignof",
+@@ -4686,7 +4692,7 @@
+     """
+     def __init__(self, descriptor: Descriptor, method: IDLMethod) -> None:
+         self.method = method
+-        name = method.identifier.name
++        name = rust_fn_ident(method.identifier.name)
+         args = [Argument('*mut RawJSContext', 'cx'),
+                 Argument('RawHandleObject', '_obj'),
+                 Argument('*mut libc::c_void', 'this'),
+@@ -4743,7 +4749,7 @@
+             let cx = &mut cx;
+             return exception_to_promise(cx, (*args).rval());
+             """,
+-            methodName=self.method.identifier.name,
++            methodName=rust_fn_ident(self.method.identifier.name),
+             args=", ".join(arg.name for arg in self.args),
+         ))
+ 
+@@ -5419,7 +5425,7 @@
+         if self.member.isMethod():
+             assert isinstance(self.member, IDLMethod)
+             methodinfo = f"{self.member.identifier.name}_methodinfo"
+-            method = f"{self.member.identifier.name}"
++            method = f"{rust_fn_ident(self.member.identifier.name)}"
+             if self.member.returnsPromise():
+                 method = CGMethodPromiseWrapper.makeNativeName(self.descriptor, self.member)
+ 
+--- a/servo-script-bindings/webidls/Animatable.webidl
++++ b/servo-script-bindings/webidls/Animatable.webidl
+@@ -5,10 +5,11 @@
+ // https://drafts.csswg.org/web-animations-1/#the-animatable-interface-mixin
+ 
+ interface mixin Animatable {
+-    [Pref="dom_web_animations_enabled"]
+-    Animation           animate(object? keyframes ,
++    // Tern patch: exposed without the pref.
++    [Throws] Animation  animate(object? keyframes ,
+                                 optional (unrestricted double or KeyframeAnimationOptions) options = {});
+-    // sequence<Animation> getAnimations(optional GetAnimationsOptions options = {});
++    // Tern patch: reflects the running CSS animations and transitions.
++    sequence<Animation> getAnimations(optional GetAnimationsOptions options = {});
+ };
+ 
+ dictionary KeyframeAnimationOptions : KeyframeEffectOptions {
+--- a/servo-script-bindings/webidls/Animation.webidl
++++ b/servo-script-bindings/webidls/Animation.webidl
+@@ -4,31 +4,35 @@
+ 
+ // https://drafts.csswg.org/web-animations-1/#animation
+ 
+-[Exposed=Window, Pref="dom_web_animations_enabled"]
++// Tern patch: exposed without the pref (script animations really animate, see PATCHES.md).
++[Exposed=Window]
+ interface Animation : EventTarget {
+   constructor(optional AnimationEffect? effect = null,
+               optional AnimationTimeline? timeline);
+-  //          attribute DOMString                id;
++              attribute DOMString                id;
+               attribute AnimationEffect?         effect;
+               attribute AnimationTimeline?       timeline;
+-  //          attribute double?                  startTime;
+-  //          attribute double?                  currentTime;
+-  //          attribute double                   playbackRate;
+-  // readonly attribute AnimationPlayState       playState;
++              attribute double?                  startTime;
++  [SetterThrows] attribute double?           currentTime;
++              attribute double                   playbackRate;
++  readonly attribute AnimationPlayState       playState;
+   // readonly attribute AnimationReplaceState    replaceState;
+-  // readonly attribute boolean                  pending;
+-  // readonly attribute Promise<Animation>       ready;
+-  // readonly attribute Promise<Animation>       finished;
+-  //          attribute EventHandler             onfinish;
+-  //          attribute EventHandler             oncancel;
++  readonly attribute boolean                  pending;
++  readonly attribute Promise<Animation>       ready;
++  readonly attribute Promise<Animation>       finished;
++              attribute EventHandler             onfinish;
++              attribute EventHandler             oncancel;
+   //          attribute EventHandler             onremove;
+-  // undefined cancel();
+-  // undefined finish();
+-  // undefined play();
+-  // undefined pause();
+-  // undefined updatePlaybackRate(double playbackRate);
+-  // undefined reverse();
++  undefined cancel();
++  [Throws] undefined finish();
++  [Throws] undefined play();
++  [Throws] undefined pause();
++  [Throws] undefined updatePlaybackRate(double playbackRate);
++  [Throws] undefined reverse();
+   // undefined persist();
+   // [CEReactions]
+   // undefined commitStyles();
+ };
++
++// Tern patch: https://drafts.csswg.org/web-animations-1/#the-animationplaystate-enumeration
++enum AnimationPlayState { "idle", "running", "paused", "finished" };
+--- a/servo-script-bindings/webidls/AnimationEffect.webidl
++++ b/servo-script-bindings/webidls/AnimationEffect.webidl
+@@ -3,7 +3,7 @@
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+ // https://drafts.csswg.org/web-animations-1/#animationeffect
+-[Exposed=Window, Pref="dom_web_animations_enabled"]
++[Exposed=Window]
+ interface AnimationEffect {
+      EffectTiming         getTiming();
+      ComputedEffectTiming getComputedTiming();
+@@ -41,6 +41,9 @@
+ 
+ // https://drafts.csswg.org/web-animations-1/#the-computedeffecttiming-dictionary
+ dictionary ComputedEffectTiming : EffectTiming {
++  // Tern patch: https://drafts.csswg.org/web-animations-2/#dom-computedeffecttiming-starttime
++  // (always 0: there are no group effects).
++  unrestricted double  startTime;
+   unrestricted double  endTime;
+   unrestricted double  activeDuration;
+   double?              localTime;
+--- a/servo-script-bindings/webidls/AnimationPlaybackEvent.webidl
++++ b/servo-script-bindings/webidls/AnimationPlaybackEvent.webidl
+@@ -0,0 +1,16 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Tern patch: https://drafts.csswg.org/web-animations-1/#the-animationplaybackevent-interface
++[Exposed=Window]
++interface AnimationPlaybackEvent : Event {
++  constructor(DOMString type, optional AnimationPlaybackEventInit eventInitDict = {});
++  readonly attribute double? currentTime;
++  readonly attribute double? timelineTime;
++};
++
++dictionary AnimationPlaybackEventInit : EventInit {
++  double? currentTime = null;
++  double? timelineTime = null;
++};
+--- a/servo-script-bindings/webidls/CSSContainerRule.webidl
++++ b/servo-script-bindings/webidls/CSSContainerRule.webidl
+@@ -0,0 +1,9 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// https://drafts.csswg.org/css-conditional-5/#the-csscontainerrule-interface
++// Tern patch: conditionText only (containerName/containerQuery not yet).
++[Exposed=Window, Pref="layout_css_container_queries_enabled"]
++interface CSSContainerRule : CSSConditionRule {
++};
+--- a/servo-script-bindings/webidls/CSSStyleSheet.webidl
++++ b/servo-script-bindings/webidls/CSSStyleSheet.webidl
+@@ -5,7 +5,7 @@
+ // https://drafts.csswg.org/cssom/#the-cssstylesheet-interface
+ [Exposed=Window]
+ interface CSSStyleSheet : StyleSheet {
+-  constructor(optional CSSStyleSheetInit options = {});
++  [Throws] constructor(optional CSSStyleSheetInit options = {});
+ 
+   // readonly attribute CSSRule? ownerRule;
+   [Throws, SameObject] readonly attribute CSSRuleList cssRules;
+--- a/servo-script-bindings/webidls/Cache.webidl
++++ b/servo-script-bindings/webidls/Cache.webidl
+@@ -2,11 +2,16 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+-// https://w3c.github.io/ServiceWorker/#cache
+-[Pref="dom_serviceworker_enabled", SecureContext, Exposed=(Window,Worker)]
++// https://w3c.github.io/ServiceWorker/#cache-interface
++// Tern patch: full interface, exposed in secure contexts.
++[SecureContext, Exposed=(Window,Worker)]
+ interface Cache {
+-  // [NewObject] Promise<FrozenArray<Request>> keys(optional RequestInfo request, optional CacheQueryOptions options = {});
+-  // Workaround until FrozenArray get implemented.
++  [NewObject] Promise<(Response or undefined)> match(RequestInfo request, optional CacheQueryOptions options = {});
++  [NewObject] Promise<sequence<Response>> matchAll(optional RequestInfo request, optional CacheQueryOptions options = {});
++  [NewObject] Promise<undefined> add(RequestInfo request);
++  [NewObject] Promise<undefined> addAll(sequence<RequestInfo> requests);
++  [NewObject] Promise<undefined> put(RequestInfo request, Response response);
++  [NewObject] Promise<boolean> delete(RequestInfo request, optional CacheQueryOptions options = {});
+   [NewObject] Promise<sequence<Request>> keys(optional RequestInfo request, optional CacheQueryOptions options = {});
+ };
+ 
+--- a/servo-script-bindings/webidls/CacheStorage.webidl
++++ b/servo-script-bindings/webidls/CacheStorage.webidl
+@@ -3,9 +3,16 @@
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+ // https://w3c.github.io/ServiceWorker/#cachestorage
+-[Pref="dom_serviceworker_enabled", SecureContext, Exposed=(Window,Worker)]
++// Tern patch: exposed in secure contexts (not tied to the service-worker pref); match/keys added.
++[SecureContext, Exposed=(Window,Worker)]
+ interface CacheStorage {
++  [NewObject] Promise<(Response or undefined)> match(RequestInfo request, optional MultiCacheQueryOptions options = {});
+   [NewObject] Promise<boolean> has(DOMString cacheName);
+   [NewObject] Promise<Cache> open(DOMString cacheName);
+   [NewObject] Promise<boolean> delete(DOMString cacheName);
++  [NewObject] Promise<sequence<DOMString>> keys();
++};
++
++dictionary MultiCacheQueryOptions : CacheQueryOptions {
++  DOMString cacheName;
+ };
+--- a/servo-script-bindings/webidls/Client.webidl
++++ b/servo-script-bindings/webidls/Client.webidl
+@@ -9,6 +9,7 @@
+   readonly attribute USVString url;
+   readonly attribute FrameType frameType;
+   readonly attribute DOMString id;
++  readonly attribute ClientType type;
+   [Throws] undefined postMessage(any message, sequence<object> transfer);
+   [Throws] undefined postMessage(any message, optional StructuredSerializeOptions options = {});
+ };
+--- a/servo-script-bindings/webidls/Clients.webidl
++++ b/servo-script-bindings/webidls/Clients.webidl
+@@ -0,0 +1,25 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// https://w3c.github.io/ServiceWorker/#clients-interface
++[Exposed=ServiceWorker, Pref="dom_serviceworker_enabled"]
++interface Clients {
++  // The objects returned will be new instances every time
++  [NewObject] Promise<(Client or undefined)> get(DOMString id);
++  [NewObject] Promise<sequence<Client>> matchAll(optional ClientQueryOptions options = {});
++  [NewObject] Promise<WindowClient?> openWindow(USVString url);
++  [NewObject] Promise<undefined> claim();
++};
++
++dictionary ClientQueryOptions {
++  boolean includeUncontrolled = false;
++  ClientType type = "window";
++};
++
++enum ClientType {
++  "window",
++  "worker",
++  "sharedworker",
++  "all"
++};
+--- a/servo-script-bindings/webidls/Document.webidl
++++ b/servo-script-bindings/webidls/Document.webidl
+@@ -228,6 +228,8 @@
+ // https://drafts.csswg.org/web-animations-1/#extensions-to-the-document-interface
+ partial interface Document {
+     readonly attribute DocumentTimeline timeline;
++    // Tern patch: DocumentOrShadowRoot.getAnimations() (Document only).
++    sequence<Animation> getAnimations();
+ };
+ 
+ // Servo internal API.
+--- a/servo-script-bindings/webidls/FetchEvent.webidl
++++ b/servo-script-bindings/webidls/FetchEvent.webidl
+@@ -0,0 +1,24 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// https://w3c.github.io/ServiceWorker/#fetchevent-interface
++[Exposed=ServiceWorker, Pref="dom_serviceworker_enabled"]
++interface FetchEvent : ExtendableEvent {
++  [Throws] constructor(DOMString type, FetchEventInit eventInitDict);
++  [SameObject] readonly attribute Request request;
++  readonly attribute Promise<any> preloadResponse;
++  readonly attribute DOMString clientId;
++  readonly attribute DOMString resultingClientId;
++  readonly attribute DOMString replacesClientId;
++  readonly attribute Promise<undefined> handled;
++
++  [Throws] undefined respondWith(Promise<Response> r);
++};
++
++dictionary FetchEventInit : ExtendableEventInit {
++  required Request request;
++  DOMString clientId = "";
++  DOMString resultingClientId = "";
++  DOMString replacesClientId = "";
++};
+--- a/servo-script-bindings/webidls/File.webidl
++++ b/servo-script-bindings/webidls/File.webidl
+@@ -19,5 +19,6 @@
+ 
+ // https://wicg.github.io/entries-api/#file-interface
+ partial interface File {
+-    [Pref="dom_entries_api_enabled"] readonly attribute USVString webkitRelativePath;
++    // Tern: exposed without the dom_entries_api_enabled pref (directory upload).
++    readonly attribute USVString webkitRelativePath;
+ };
+--- a/servo-script-bindings/webidls/FontFaceSet.webidl
++++ b/servo-script-bindings/webidls/FontFaceSet.webidl
+@@ -44,7 +44,8 @@
+ 
+   // return whether all fonts in the fontlist are loaded
+   // (does not initiate load if not available)
+-  // boolean check(DOMString font, optional DOMString text = " ");
++  // Tern patch
++  [Throws] boolean check(DOMString font, optional DOMString text = " ");
+ 
+   // async notification that font loading and layout operations are done
+   readonly attribute Promise<FontFaceSet> ready;
+--- a/servo-script-bindings/webidls/HTMLAnchorElement.webidl
++++ b/servo-script-bindings/webidls/HTMLAnchorElement.webidl
+@@ -17,8 +17,9 @@
+ 
+   [CEReactions]
+   attribute DOMString target;
+-  // [CEReactions]
+-  //       attribute DOMString download;
++  // Tern patch: reflect `download` (pages set it before calling click() to save files).
++  [CEReactions]
++           attribute DOMString download;
+   // [CEReactions]
+   //       attribute USVString ping;
+   [CEReactions]
+--- a/servo-script-bindings/webidls/HTMLInputElement.webidl
++++ b/servo-script-bindings/webidls/HTMLInputElement.webidl
+@@ -50,6 +50,10 @@
+            attribute long minLength;
+   [CEReactions]
+            attribute boolean multiple;
++  // Tern: <https://wicg.github.io/entries-api/#dom-htmlinputelement-webkitdirectory>.
++  // Exposed without the dom_entries_api_enabled pref (which also gates the FileSystem* API).
++  [CEReactions]
++           attribute boolean webkitdirectory;
+   [CEReactions]
+            attribute DOMString name;
+   [CEReactions]
+--- a/servo-script-bindings/webidls/KeyframeEffect.webidl
++++ b/servo-script-bindings/webidls/KeyframeEffect.webidl
+@@ -3,17 +3,18 @@
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+ // https://drafts.csswg.org/web-animations-1/#keyframeeffect
+-[Exposed=Window, Pref="dom_web_animations_enabled"]
++[Exposed=Window]
+ interface KeyframeEffect : AnimationEffect {
+-  constructor(Element?       target,
++  [Throws] constructor(Element?       target,
+               object?        keyframes,
+               optional (unrestricted double or KeyframeEffectOptions) options = {});
+ //   constructor(KeyframeEffect source);
+-//   attribute Element?           target;
+-//   attribute CSSOMString?       pseudoElement;
+-//   attribute CompositeOperation composite;
++   attribute Element?           target;
++   // Tern patch: ::before and ::after are animated; other pseudo-elements throw.
++   [SetterThrows] attribute CSSOMString? pseudoElement;
++   attribute CompositeOperation composite;
+    [Throws] sequence<object> getKeyframes();
+-   undefined        setKeyframes(object? keyframes);
++   [Throws] undefined        setKeyframes(object? keyframes);
+ };
+ 
+ // https://drafts.csswg.org/web-animations-1/#dictdef-keyframeeffectoptions
+--- a/servo-script-bindings/webidls/MediaCapabilities.webidl
++++ b/servo-script-bindings/webidls/MediaCapabilities.webidl
+@@ -0,0 +1,75 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Tern patch: https://w3c.github.io/media-capabilities/
++// Answers come from the GStreamer decoders actually available (see tern-mse).
++
++dictionary MediaConfiguration {
++  VideoConfiguration video;
++  AudioConfiguration audio;
++};
++
++dictionary MediaDecodingConfiguration : MediaConfiguration {
++  required MediaDecodingType type;
++};
++
++dictionary MediaEncodingConfiguration : MediaConfiguration {
++  required MediaEncodingType type;
++};
++
++enum MediaDecodingType { "file", "media-source", "webrtc" };
++
++enum MediaEncodingType { "record", "webrtc" };
++
++dictionary VideoConfiguration {
++  required DOMString contentType;
++  required unsigned long width;
++  required unsigned long height;
++  required unsigned long long bitrate;
++  required double framerate;
++  boolean hasAlphaChannel;
++  HdrMetadataType hdrMetadataType;
++  ColorGamut colorGamut;
++  TransferFunction transferFunction;
++  DOMString scalabilityMode;
++  boolean spatialScalability;
++};
++
++enum HdrMetadataType { "smpteSt2086", "smpteSt2094-10", "smpteSt2094-40" };
++
++enum ColorGamut { "srgb", "p3", "rec2020" };
++
++enum TransferFunction { "srgb", "pq", "hlg" };
++
++dictionary AudioConfiguration {
++  required DOMString contentType;
++  DOMString channels;
++  unsigned long long bitrate;
++  unsigned long samplerate;
++  boolean spatialRendering;
++};
++
++dictionary MediaCapabilitiesInfo {
++  required boolean supported;
++  required boolean smooth;
++  required boolean powerEfficient;
++};
++
++dictionary MediaCapabilitiesDecodingInfo : MediaCapabilitiesInfo {
++};
++
++dictionary MediaCapabilitiesEncodingInfo : MediaCapabilitiesInfo {
++};
++
++[Exposed=Window]
++interface MediaCapabilities {
++  [NewObject] Promise<MediaCapabilitiesDecodingInfo> decodingInfo(
++      MediaDecodingConfiguration configuration);
++  [NewObject] Promise<MediaCapabilitiesEncodingInfo> encodingInfo(
++      MediaEncodingConfiguration configuration);
++};
++
++partial interface Navigator {
++  [SameObject] readonly attribute MediaCapabilities mediaCapabilities;
++};
+--- a/servo-script-bindings/webidls/MediaSource.webidl
++++ b/servo-script-bindings/webidls/MediaSource.webidl
+@@ -0,0 +1,27 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Tern patch: https://w3c.github.io/media-source/#mediasource
++
++enum ReadyState { "closed", "open", "ended" };
++enum EndOfStreamError { "network", "decode" };
++
++[Exposed=Window]
++interface MediaSource : EventTarget {
++  [Throws] constructor();
++  readonly attribute SourceBufferList sourceBuffers;
++  readonly attribute SourceBufferList activeSourceBuffers;
++  readonly attribute ReadyState readyState;
++  [SetterThrows] attribute unrestricted double duration;
++  attribute EventHandler onsourceopen;
++  attribute EventHandler onsourceended;
++  attribute EventHandler onsourceclose;
++  static readonly attribute boolean canConstructInDedicatedWorker;
++  [Throws] SourceBuffer addSourceBuffer(DOMString type);
++  [Throws] undefined removeSourceBuffer(SourceBuffer sourceBuffer);
++  [Throws] undefined endOfStream(optional EndOfStreamError error);
++  [Throws] undefined setLiveSeekableRange(double start, double end);
++  [Throws] undefined clearLiveSeekableRange();
++  static boolean isTypeSupported(DOMString type);
++};
+--- a/servo-script-bindings/webidls/Navigator.webidl
++++ b/servo-script-bindings/webidls/Navigator.webidl
+@@ -32,7 +32,7 @@
+ 
+ // https://w3c.github.io/ServiceWorker/#navigator-service-worker
+ partial interface Navigator {
+-  [SameObject, Pref="dom_serviceworker_enabled"] readonly attribute ServiceWorkerContainer serviceWorker;
++  [SameObject, SecureContext, Pref="dom_serviceworker_enabled"] readonly attribute ServiceWorkerContainer serviceWorker;
+ };
+ 
+ // https://html.spec.whatwg.org/multipage/#navigatorlanguage
+--- a/servo-script-bindings/webidls/ServiceWorkerContainer.webidl
++++ b/servo-script-bindings/webidls/ServiceWorkerContainer.webidl
+@@ -3,21 +3,21 @@
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+ // https://w3c.github.io/ServiceWorker/#serviceworkercontainer-interface
+-[Pref="dom_serviceworker_enabled", Exposed=(Window,Worker)]
++[Pref="dom_serviceworker_enabled", SecureContext, Exposed=(Window,Worker)]
+ interface ServiceWorkerContainer : EventTarget {
+   readonly attribute ServiceWorker? controller;
+-  //readonly attribute Promise<ServiceWorkerRegistration> ready;
++  readonly attribute Promise<ServiceWorkerRegistration> ready;
+ 
+   [NewObject] Promise<ServiceWorkerRegistration> register(USVString scriptURL,
+                                                           optional RegistrationOptions options = {});
+ 
+   [NewObject] Promise<(ServiceWorkerRegistration or undefined)> getRegistration(optional USVString clientURL = "");
+-  //[NewObject] Promise<FrozenArray<ServiceWorkerRegistration>> getRegistrations();
++  [NewObject] Promise<sequence<ServiceWorkerRegistration>> getRegistrations();
+ 
+-  //void startMessages();
++  undefined startMessages();
+ 
+   // events
+-  //attribute EventHandler oncontrollerchange;
++  attribute EventHandler oncontrollerchange;
+   //attribute EventHandler onerror;
+   attribute EventHandler onmessage;
+   attribute EventHandler onmessageerror;
+--- a/servo-script-bindings/webidls/ServiceWorkerGlobalScope.webidl
++++ b/servo-script-bindings/webidls/ServiceWorkerGlobalScope.webidl
+@@ -9,14 +9,15 @@
+ interface ServiceWorkerGlobalScope : WorkerGlobalScope {
+   // A container for a list of Client objects that correspond to
+   // browsing contexts (or shared workers) that are on the origin of this SW
+-  //[SameObject] readonly attribute Clients clients;
+-  //[SameObject] readonly attribute ServiceWorkerRegistration registration;
++  [SameObject] readonly attribute Clients clients;
++  [SameObject] readonly attribute ServiceWorkerRegistration registration;
++  [SameObject] readonly attribute ServiceWorker serviceWorker;
+ 
+-  //[NewObject] Promise<void> skipWaiting();
++  [NewObject] Promise<undefined> skipWaiting();
+ 
+-  //attribute EventHandler oninstall;
+-  //attribute EventHandler onactivate;
+-  //attribute EventHandler onfetch;
++  attribute EventHandler oninstall;
++  attribute EventHandler onactivate;
++  attribute EventHandler onfetch;
+ 
+   // event
+   attribute EventHandler onmessage; // event.source of the message events is Client object
+--- a/servo-script-bindings/webidls/ServiceWorkerRegistration.webidl
++++ b/servo-script-bindings/webidls/ServiceWorkerRegistration.webidl
+@@ -13,11 +13,11 @@
+   readonly attribute USVString scope;
+   readonly attribute ServiceWorkerUpdateViaCache updateViaCache;
+ 
+-  // [NewObject] Promise<void> update();
++  [NewObject] Promise<ServiceWorkerRegistration> update();
+   [NewObject] Promise<boolean> unregister();
+ 
+   // event
+-  // attribute EventHandler onupdatefound;
++  attribute EventHandler onupdatefound;
+ };
+ 
+ enum ServiceWorkerUpdateViaCache {
+--- a/servo-script-bindings/webidls/SourceBuffer.webidl
++++ b/servo-script-bindings/webidls/SourceBuffer.webidl
+@@ -0,0 +1,26 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Tern patch: https://w3c.github.io/media-source/#sourcebuffer
++
++enum AppendMode { "segments", "sequence" };
++
++[Exposed=Window]
++interface SourceBuffer : EventTarget {
++  [SetterThrows] attribute AppendMode mode;
++  readonly attribute boolean updating;
++  readonly attribute TimeRanges buffered;
++  [SetterThrows] attribute double timestampOffset;
++  [SetterThrows] attribute double appendWindowStart;
++  [SetterThrows] attribute unrestricted double appendWindowEnd;
++  attribute EventHandler onupdatestart;
++  attribute EventHandler onupdate;
++  attribute EventHandler onupdateend;
++  attribute EventHandler onerror;
++  attribute EventHandler onabort;
++  [Throws] undefined appendBuffer(BufferSource data);
++  [Throws] undefined abort();
++  [Throws] undefined changeType(DOMString type);
++  [Throws] undefined remove(double start, unrestricted double end);
++};
+--- a/servo-script-bindings/webidls/SourceBufferList.webidl
++++ b/servo-script-bindings/webidls/SourceBufferList.webidl
+@@ -0,0 +1,13 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Tern patch: https://w3c.github.io/media-source/#sourcebufferlist
++
++[Exposed=Window]
++interface SourceBufferList : EventTarget {
++  readonly attribute unsigned long length;
++  attribute EventHandler onaddsourcebuffer;
++  attribute EventHandler onremovesourcebuffer;
++  getter SourceBuffer? (unsigned long index);
++};
+--- a/servo-script-bindings/webidls/URL.webidl
++++ b/servo-script-bindings/webidls/URL.webidl
+@@ -26,7 +26,8 @@
+            attribute USVString hash;
+ 
+   // https://w3c.github.io/FileAPI/#creating-revoking
+-  static DOMString createObjectURL(Blob blob);
++  // Tern patch: MediaSource overload (https://w3c.github.io/media-source/#dom-url-createobjecturl).
++  static DOMString createObjectURL((Blob or MediaSource) obj);
+   static undefined revokeObjectURL(DOMString url);
+ 
+   USVString toJSON();
+--- a/servo-script-bindings/webidls/WindowOrWorkerGlobalScope.webidl
++++ b/servo-script-bindings/webidls/WindowOrWorkerGlobalScope.webidl
+@@ -58,7 +58,7 @@
+ 
+ // https://w3c.github.io/ServiceWorker/#global-caches-attribute
+ partial interface mixin WindowOrWorkerGlobalScope {
+-  [Pref="dom_serviceworker_enabled", SecureContext, SameObject] readonly attribute CacheStorage caches;
++  [SecureContext, SameObject] readonly attribute CacheStorage caches;
+ };
+ 
+ Window includes WindowOrWorkerGlobalScope;

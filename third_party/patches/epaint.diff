@@ -1,0 +1,21 @@
+# epaint 0.37.0 (crates.io) -> Tern
+--- a/epaint/src/text/font_face.rs
++++ b/epaint/src/text/font_face.rs
+@@ -158,6 +158,9 @@
+         ctx.fill_path(&path);
+         let mut dest = vello_cpu::Pixmap::new(width, height);
+         let mut resources = vello_cpu::Resources::new();
++        // Tern patch: required when vello_cpu's `multithreading` feature is unified in
++        // by another dependency (Servo); a no-op for the single-threaded dispatcher.
++        ctx.flush();
+         ctx.render(&mut dest, &mut resources);
+ 
+         let pixels = dest
+@@ -238,6 +241,7 @@
+                 y: origin_y as f32,
+             }));
+         let mut pixmap = vello_cpu::Pixmap::new(canvas_size, canvas_size);
++        ctx.flush(); // Tern patch (see above)
+         ctx.render(&mut pixmap, &mut resources);
+ 
+         let canvas_size = canvas_size as usize;

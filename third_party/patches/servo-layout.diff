@@ -1,0 +1,1038 @@
+# servo-layout 0.8.0 (crates.io) -> Tern
+--- a/servo-layout/context.rs
++++ b/servo-layout/context.rs
+@@ -112,6 +112,12 @@
+     /// The origin of the `Document` that this [`ImageResolver`] resolves images for.
+     pub origin: ImmutableOrigin,
+ 
++    /// Tern patch (CSS masking): uploads alpha-only copies of mask images.
++    pub paint_api: Mutex<paint_api::CrossProcessPaintApi>,
++    pub webview_id: servo_base::id::WebViewId,
++    /// Source image key -> alpha (R8) mask image key, kept across reflows.
++    pub mask_keys: Arc<Mutex<HashMap<ImageKey, Option<ImageKey>>>>,
++
+     /// Reference to the script thread image cache.
+     pub image_cache: Arc<dyn ImageCache>,
+ 
+@@ -293,6 +299,60 @@
+                     .and_then(|rasterized_image| rasterized_image.id)
+             }),
+         }
++    }
++
++    /// Tern patch (CSS masking): the raster image behind a cached image, rasterizing vector
++    /// images at `size` (device pixels).
++    pub(crate) fn raster_image_for_mask(
++        &self,
++        image: &CachedImage,
++        size: DeviceIntSize,
++        node: OpaqueNode,
++    ) -> Option<Arc<RasterImage>> {
++        match image {
++            CachedImage::Raster(raster) => Some(raster.clone()),
++            CachedImage::Vector(vector) => self
++                .rasterize_vector_image(vector.id, size, node, vector.svg_id)
++                .map(Arc::new),
++        }
++    }
++
++    /// Tern patch (CSS masking): WebRender image masks read one channel (red), but mask
++    /// images use their alpha channel (CSS Masking `mask-mode: alpha`, the default for
++    /// images). Upload the image's alpha as an R8 image once and reuse it.
++    pub(crate) fn alpha_mask_key(&self, image: &RasterImage) -> Option<ImageKey> {
++        let source = image.id?;
++        if let Some(cached) = self.mask_keys.lock().get(&source) {
++            return *cached;
++        }
++        let key = (|| {
++            if !matches!(image.format, pixels::PixelFormat::BGRA8 | pixels::PixelFormat::RGBA8) {
++                return None;
++            }
++            let frame = image.first_frame();
++            let expected = frame.width as usize * frame.height as usize;
++            let alpha: Vec<u8> = frame.bytes.chunks_exact(4).map(|px| px[3]).collect();
++            if alpha.len() != expected || expected == 0 {
++                return None;
++            }
++            let paint_api = self.paint_api.lock();
++            let key = paint_api.generate_image_key_blocking(self.webview_id)?;
++            let descriptor = webrender_api::ImageDescriptor::new(
++                frame.width as i32,
++                frame.height as i32,
++                webrender_api::ImageFormat::R8,
++                webrender_api::ImageDescriptorFlags::empty(),
++            );
++            paint_api.add_image(
++                key,
++                descriptor,
++                paint_api::SerializableImageData::Raw(servo_base::generic_channel::GenericSharedMemory::from_bytes(&alpha)),
++                false,
++            );
++            Some(key)
++        })();
++        self.mask_keys.lock().insert(source, key);
++        key
+     }
+ 
+     pub(crate) fn queue_svg_element_for_serialization(&self, element: ServoLayoutNode<'_>) {
+--- a/servo-layout/display_list/background.rs
++++ b/servo-layout/display_list/background.rs
+@@ -379,3 +379,72 @@
+         },
+     }
+ }
++
++/// Tern patch: geometry of the first `mask-image` layer (CSS Masking 1). The mask positioning
++/// area is the border box (the initial `mask-origin`); `mask-size` and `mask-position` follow
++/// the same rules as their background counterparts. Returns the rectangle the mask image
++/// covers. Only a single tile is produced (WebRender image masks do not tile).
++pub(super) fn mask_layer_rect(
++    style: &ComputedValues,
++    border_rect: units::LayoutRect,
++    natural_sizes: NaturalSizes,
++) -> Option<units::LayoutRect> {
++    let svg = style.get_svg();
++    let area = border_rect.size();
++    if area.width <= 0.0 || area.height <= 0.0 {
++        return None;
++    }
++    let contain_or_cover = |cover: bool| {
++        let mut tile = area;
++        if let Some(ratio) = natural_sizes.ratio {
++            let area_ratio = area.width / area.height;
++            let fit_width = if cover { area_ratio > ratio } else { area_ratio <= ratio };
++            if fit_width {
++                tile.height = tile.width / ratio;
++            } else {
++                tile.width = tile.height * ratio;
++            }
++        }
++        tile
++    };
++    let tile = match get_cyclic(&svg.mask_size.0, 0) {
++        Size::Contain => contain_or_cover(false),
++        Size::Cover => contain_or_cover(true),
++        Size::ExplicitSize { width, height } => {
++            let w = width.non_auto().map(|lp| lp.0.to_used_value(Au::from_f32_px(area.width)));
++            let h = height.non_auto().map(|lp| lp.0.to_used_value(Au::from_f32_px(area.height)));
++            match (w, h) {
++                (Some(w), Some(h)) => units::LayoutSize::new(w.to_f32_px(), h.to_f32_px()),
++                (Some(w), None) => {
++                    let h = natural_sizes
++                        .ratio
++                        .map(|r| w.scale_by(1.0 / r))
++                        .or(natural_sizes.height)
++                        .unwrap_or(Au::from_f32_px(area.height));
++                    units::LayoutSize::new(w.to_f32_px(), h.to_f32_px())
++                },
++                (None, Some(h)) => {
++                    let w = natural_sizes
++                        .ratio
++                        .map(|r| h.scale_by(r))
++                        .or(natural_sizes.width)
++                        .unwrap_or(Au::from_f32_px(area.width));
++                    units::LayoutSize::new(w.to_f32_px(), h.to_f32_px())
++                },
++                (None, None) => match (natural_sizes.width, natural_sizes.height) {
++                    (Some(w), Some(h)) => units::LayoutSize::new(w.to_f32_px(), h.to_f32_px()),
++                    _ => contain_or_cover(false),
++                },
++            }
++        },
++    };
++    if tile.width <= 0.0 || tile.height <= 0.0 {
++        return None;
++    }
++    let x = get_cyclic(&svg.mask_position_x.0, 0).to_used_value(Au::from_f32_px(area.width - tile.width));
++    let y = get_cyclic(&svg.mask_position_y.0, 0).to_used_value(Au::from_f32_px(area.height - tile.height));
++    Some(units::LayoutRect::from_origin_and_size(
++        border_rect.min + Vector2D::new(x.to_f32_px(), y.to_f32_px()),
++        tile,
++    ))
++}
+--- a/servo-layout/display_list/mod.rs
++++ b/servo-layout/display_list/mod.rs
+@@ -79,6 +79,7 @@
+ mod paint_traversal;
+ mod painted_region;
+ mod stacking_context;
++pub(crate) mod tern_compositor;
+ 
+ pub(crate) use hit_test::{ClosestFragmentSearch, HitTest};
+ pub(crate) use paint_timing_handler::{
+@@ -99,6 +100,11 @@
+     /// The [`FragmentTree`] that we are building a display list for.
+     fragment_tree: &'a FragmentTree,
+ 
++    /// Tern patch: property binding keys of compositor-animated reference frames, by scroll
++    /// tree node index, and the opacity bindings made while building.
++    tern_transform_keys: rustc_hash::FxHashMap<usize, u64>,
++    tern_opacity_bindings: Vec<tern_compositor::Binding>,
++
+     /// The current [`ScrollTreeNodeId`] for this [`DisplayListBuilder`]. This is
+     /// necessary because some pieces of fragments as backgrounds with
+     /// `background-attachment: fixed` need to not scroll while the rest of the fragment
+@@ -208,6 +214,11 @@
+         frame_focused: bool,
+     ) -> BuiltDisplayList {
+         // Build the rest of the display list which inclues all of the WebRender primitives.
++        let tern_transform_keys = stacking_context_tree
++            .tern_transform_bindings
++            .iter()
++            .map(|(index, binding)| (*index, binding.key))
++            .collect();
+         let paint_info = &mut stacking_context_tree.paint_info;
+         let pipeline_id = paint_info.pipeline_id;
+         let mut webrender_display_list_builder =
+@@ -237,6 +248,8 @@
+         let _span = profile_traits::trace_span!("DisplayListBuilder::build").entered();
+         let mut builder = DisplayListBuilder {
+             fragment_tree,
++            tern_transform_keys,
++            tern_opacity_bindings: Vec::new(),
+             current_reference_frame_scroll_node_id: paint_info.root_reference_frame_id,
+             webrender_display_list_builder: &mut webrender_display_list_builder,
+             paint_info,
+@@ -279,6 +292,10 @@
+         PaintTraversal::traverse(&stacking_context_tree.root_stacking_context, &mut builder);
+         builder.paint_dom_inspector_highlight();
+ 
++        let tern_opacity_bindings = std::mem::take(&mut builder.tern_opacity_bindings);
++        drop(builder);
++        stacking_context_tree.tern_opacity_bindings = tern_opacity_bindings;
++
+         webrender_display_list_builder.end().1
+     }
+ 
+@@ -322,7 +339,7 @@
+         mapping.push(SpatialId::root_reference_frame(self.pipeline_id()));
+         mapping.push(SpatialId::root_scroll_node(self.pipeline_id()));
+ 
+-        for node in scroll_tree.nodes.iter().skip(2) {
++        for (index, node) in scroll_tree.nodes.iter().enumerate().skip(2) {
+             let parent_scroll_node_id = node
+                 .parent
+                 .expect("Should have already added root reference frame");
+@@ -332,11 +349,17 @@
+ 
+             mapping.push(match &node.info {
+                 SpatialTreeNodeInfo::ReferenceFrame(info) => {
++                    // Tern patch: compositor-animated transforms use a property binding.
++                    let transform = *info.transform.to_transform();
++                    let binding = match self.tern_transform_keys.get(&index) {
++                        Some(key) => PropertyBinding::Binding(PropertyBindingKey::new(*key), transform),
++                        None => PropertyBinding::Value(transform),
++                    };
+                     let spatial_id = self.wr().push_reference_frame(
+                         info.origin,
+                         *parent_spatial_node_id,
+                         info.transform_style,
+-                        PropertyBinding::Value(*info.transform.to_transform()),
++                        binding,
+                         info.kind,
+                     );
+                     self.wr().pop_reference_frame();
+@@ -503,6 +526,14 @@
+             StackingContextFragments::Fragment(fragment) => {
+                 let style = fragment.style();
+                 let effects = style.get_effects();
++                // Tern patch: a compositor-animated opacity is always a WebRender stacking
++                // context with a bound opacity filter (CSS: a running opacity animation
++                // creates a stacking context whatever the current value).
++                let tern_opacity = tern_compositor::binding(
++                    fragment,
++                    script::tern_compositor::OPACITY,
++                    Default::default(),
++                );
+ 
+                 mix_blend_mode = effects.mix_blend_mode.to_webrender();
+ 
+@@ -517,11 +548,13 @@
+                 // WebRender only uses the stacking context to apply certain effects. If we don't
+                 // actually need to create a stacking context, just avoid creating one.
+                 if !is_blend_container &&
++                    tern_opacity.is_none() &&
+                     effects.filter.0.is_empty() &&
+                     effects.backdrop_filter.0.is_empty() &&
+                     effects.opacity == 1.0 &&
+                     effects.mix_blend_mode == ComputedMixBlendMode::Normal &&
+-                    style.get_svg().clip_path == ComputedClipPath::None
++                    style.get_svg().clip_path == ComputedClipPath::None &&
++                    !style.has_mask_image()
+                 {
+                     return false;
+                 }
+@@ -534,8 +567,14 @@
+                     .iter()
+                     .map(|filter| FilterToWebRender::to_webrender(filter, current_color))
+                     .collect();
+-                if effects.opacity != 1.0 {
++                if let Some(binding) = tern_opacity {
+                     filters.push(wr::FilterOp::Opacity(
++                        PropertyBinding::Binding(PropertyBindingKey::new(binding.key), effects.opacity),
++                        effects.opacity,
++                    ));
++                    self.tern_opacity_bindings.push(binding);
++                } else if effects.opacity != 1.0 {
++                    filters.push(wr::FilterOp::Opacity(
+                         effects.opacity.into(),
+                         effects.opacity,
+                     ));
+@@ -563,6 +602,13 @@
+             clip_id => Some(self.clip_chain_id(clip_id)),
+         };
+         let spatial_id = self.spatial_id(stacking_context.scroll_tree_node_id);
++        // Tern patch (CSS masking): clip everything in this stacking context by the mask.
++        let clip_chain_id = match &stacking_context.fragment {
++            StackingContextFragments::Fragment(fragment) => self
++                .mask_clip_chain(fragment, stacking_context.containing_block_origin, spatial_id, clip_chain_id)
++                .or(clip_chain_id),
++            _ => clip_chain_id,
++        };
+ 
+         self.wr().push_stacking_context(
+             spatial_id,
+@@ -578,6 +624,44 @@
+         );
+ 
+         true
++    }
++
++    /// Tern patch (CSS masking): an image-mask clip for the first `mask-image` layer of
++    /// `fragment`, chained onto `parent`. Supports image (raster and SVG) masks with
++    /// `mask-size`/`mask-position`; gradients and `mask-composite` are not implemented.
++    fn mask_clip_chain(
++        &mut self,
++        fragment: &BoxFragment,
++        containing_block_origin: PhysicalPoint<Au>,
++        spatial_id: wr::SpatialId,
++        parent: Option<wr::ClipChainId>,
++    ) -> Option<wr::ClipChainId> {
++        let style = fragment.style();
++        if !style.has_mask_image() {
++            return None;
++        }
++        let layer = style.get_svg().mask_image.0.first()?;
++        let node = fragment.base.tag.map(|tag| tag.node)?;
++        let ResolvedImage::Image { image, size, .. } = self.image_resolver.resolve_image(Some(node), layer).ok()? else {
++            return None;
++        };
++        let border_rect = fragment
++            .border_rect()
++            .translate(containing_block_origin.to_vector())
++            .to_webrender();
++        let natural = NaturalSizes::from_width_and_height(size.width, size.height);
++        let rect = background::mask_layer_rect(&style, border_rect, natural)?;
++        let scale = self.device_pixel_ratio.get();
++        let device_size = Size2D::new(rect.width() * scale, rect.height() * scale).to_i32();
++        let raster = self.image_resolver.raster_image_for_mask(&image, device_size, node)?;
++        let mask_key = self.image_resolver.alpha_mask_key(&raster)?;
++        let clip = self.wr().define_clip_image_mask(
++            spatial_id,
++            wr::ImageMask { image: mask_key, rect },
++            &[],
++            wr::FillRule::Nonzero,
++        );
++        Some(self.wr().define_clip_chain(parent, [clip]))
+     }
+ 
+     fn common_properties(
+--- a/servo-layout/display_list/stacking_context.rs
++++ b/servo-layout/display_list/stacking_context.rs
+@@ -218,6 +218,17 @@
+     /// for things like `overflow`. More clips may be created later during WebRender
+     /// display list construction, but they are never added here.
+     pub clip_store: StackingContextTreeClipStore,
++
++    /// Tern patch: transform reference frames bound for compositor animations, by scroll
++    /// tree node index (see `tern_compositor`).
++    #[ignore_malloc_size_of = "small, references fragments counted elsewhere"]
++    pub(crate) tern_transform_bindings: Vec<(usize, super::tern_compositor::Binding)>,
++    /// Tern patch: stacking contexts whose opacity was bound in the last display list.
++    #[ignore_malloc_size_of = "small, references fragments counted elsewhere"]
++    pub(crate) tern_opacity_bindings: Vec<super::tern_compositor::Binding>,
++    /// Tern patch: fragments culled for a non-invertible transform.
++    #[ignore_malloc_size_of = "small, references fragments counted elsewhere"]
++    pub(crate) tern_culled: Vec<super::tern_compositor::Binding>,
+ }
+ 
+ impl StackingContextTree {
+@@ -284,6 +295,9 @@
+             root_stacking_context: StackingContext::root(root_scroll_node_id),
+             paint_info,
+             clip_store: Default::default(),
++            tern_transform_bindings: Vec::new(),
++            tern_opacity_bindings: Vec::new(),
++            tern_culled: Vec::new(),
+         };
+ 
+         let mut root_stacking_context = StackingContext::root(root_scroll_node_id);
+@@ -723,6 +737,13 @@
+         // > If a transform function causes the current transformation matrix of an object
+         // > to be non-invertible, the object and its content do not get displayed.
+         if !reference_frame_data.transform.is_invertible() {
++            // Tern patch: remember the culled fragment (see `tern_compositor::culled`).
++            let border_rect = self
++                .border_rect()
++                .translate(containing_block.rect.origin.to_vector());
++            if let Some(culled) = super::tern_compositor::culled(self, border_rect) {
++                stacking_context_tree.tern_culled.push(culled);
++            }
+             self.clear_stacking_context_tree_traversal_data_recursively();
+             return;
+         }
+@@ -744,6 +765,19 @@
+             reference_frame_data.transform,
+             reference_frame_data.kind,
+         );
++        // Tern patch: compositor-animated transform (see `tern_compositor`).
++        let border_rect = self
++            .border_rect()
++            .translate(containing_block.rect.origin.to_vector());
++        if let Some(binding) = super::tern_compositor::binding(
++            self,
++            script::tern_compositor::TRANSFORM,
++            border_rect,
++        ) {
++            stacking_context_tree
++                .tern_transform_bindings
++                .push((new_spatial_id.index, binding));
++        }
+ 
+         // WebRender reference frames establish a new coordinate system at their
+         // origin (the border box of the fragment). We need to ensure that any
+--- a/servo-layout/display_list/tern_compositor.rs
++++ b/servo-layout/display_list/tern_compositor.rs
+@@ -0,0 +1,145 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! Tern patch: layout side of compositor-driven `opacity`/transform animations (see
++//! `script::tern_compositor`). Bindings are made while building the stacking context tree
++//! (transforms: reference frames) and the display list (opacity: stacking context filters);
++//! on a frame whose only style changes are to bound properties, layout sends the new values
++//! (`values_for_bindings`) instead of a new display list.
++
++use std::cell::RefCell;
++use std::sync::Arc;
++
++use app_units::Au;
++use servo_arc::Arc as ServoArc;
++use style::animation::{AnimationSetKey, DocumentAnimationSet};
++use style::properties::ComputedValues;
++use webrender_api::units::LayoutTransform;
++use webrender_api::{PropertyBindingKey, PropertyValue};
++
++use crate::fragment_tree::BoxFragment;
++use crate::geom::PhysicalRect;
++use crate::style_ext::ComputedValuesExt;
++
++thread_local! {
++    /// The animations of the document being laid out (set at the start of each reflow).
++    static ANIMATIONS: RefCell<Option<DocumentAnimationSet>> = const { RefCell::new(None) };
++}
++
++pub(crate) fn set_animations(animations: &DocumentAnimationSet) {
++    ANIMATIONS.with(|a| *a.borrow_mut() = Some(animations.clone()));
++}
++
++/// A WebRender property binding of a compositor-animated property.
++#[derive(Clone)]
++pub(crate) struct Binding {
++    pub key: u64,
++    pub node: usize,
++    pub pseudo: u8,
++    pub property: u8,
++    pub fragment: Arc<BoxFragment>,
++    /// For transforms: the border rect the matrix is computed for.
++    pub border_rect: PhysicalRect<Au>,
++}
++
++/// The (node, pseudo code) of a fragment and the compositor-animatable property bits of its
++/// live animations, if it may be bound.
++pub(crate) fn eligible(fragment: &BoxFragment) -> Option<(usize, u8, u8)> {
++    let tag = fragment.base.tag?;
++    if tag.pseudo_element_chain.secondary.is_some() {
++        return None;
++    }
++    let pseudo = tag.pseudo_element_chain.primary;
++    let code = script::tern_compositor::pseudo_code(pseudo.as_ref())?;
++    let mask = ANIMATIONS.with(|a| {
++        let animations = a.borrow();
++        let sets = animations.as_ref()?.sets.read();
++        sets.get(&AnimationSetKey::new(tag.node, pseudo))?.tern_compositor_mask()
++    })?;
++    Some((tag.node.0, code, mask))
++}
++
++/// Make a binding for `property` of `fragment` if it is eligible.
++pub(crate) fn binding(fragment: &Arc<BoxFragment>, property: u8, border_rect: PhysicalRect<Au>) -> Option<Binding> {
++    let (node, pseudo, mask) = eligible(fragment)?;
++    (mask & property != 0).then(|| Binding {
++        key: script::tern_compositor::binding_key(node, pseudo, property),
++        node,
++        pseudo,
++        property,
++        fragment: fragment.clone(),
++        border_rect,
++    })
++}
++
++/// A fragment culled for a non-invertible transform (any element, animated or not).
++pub(crate) fn culled(fragment: &Arc<BoxFragment>, border_rect: PhysicalRect<Au>) -> Option<Binding> {
++    let tag = fragment.base.tag?;
++    if tag.pseudo_element_chain.secondary.is_some() {
++        return None;
++    }
++    let pseudo = script::tern_compositor::pseudo_code(tag.pseudo_element_chain.primary.as_ref())?;
++    Some(Binding {
++        key: 0,
++        node: tag.node.0,
++        pseudo,
++        property: script::tern_compositor::CULLED,
++        fragment: fragment.clone(),
++        border_rect,
++    })
++}
++
++/// Publish the bindings of the display list just built.
++pub(crate) fn publish(layout_id: usize, bindings: &[Binding]) {
++    let entries = bindings
++        .iter()
++        .map(|b| ((b.node, b.pseudo), b.property))
++        .collect();
++    script::tern_compositor::publish_bindings(layout_id, entries);
++}
++
++/// The current values of the bindings for the changed (node, pseudo) pairs, from the
++/// fragments' (already repaired) styles. `None` if a changed element has no binding of
++/// the right kind or its new value cannot be used, so a full rebuild is needed. Changes to
++/// elements that are still culled (non-invertible transform) need no value.
++pub(crate) fn values_for_bindings(
++    bindings: &[Binding],
++    changes: &[(usize, u8)],
++) -> Option<(Vec<PropertyValue<f32>>, Vec<PropertyValue<LayoutTransform>>)> {
++    let mut floats = Vec::new();
++    let mut transforms = Vec::new();
++    for change in changes {
++        let mut found = false;
++        for b in bindings.iter().filter(|b| (b.node, b.pseudo) == *change) {
++            found = true;
++            let style: ServoArc<ComputedValues> = b.fragment.style().clone();
++            let invertible_transform = || {
++                style.has_effective_transform(b.fragment.base.flags)
++                    .then(|| b.fragment.calculate_transform_matrix(&b.border_rect))
++                    .flatten()
++                    .filter(|t| t.is_invertible())
++            };
++            match b.property {
++                script::tern_compositor::CULLED => {
++                    // Displayed again: the stacking context tree must be rebuilt.
++                    if invertible_transform().is_some() {
++                        return None;
++                    }
++                },
++                script::tern_compositor::OPACITY => floats.push(PropertyValue {
++                    key: PropertyBindingKey::new(b.key),
++                    value: style.get_effects().opacity,
++                }),
++                _ => transforms.push(PropertyValue {
++                    key: PropertyBindingKey::new(b.key),
++                    value: invertible_transform()?,
++                }),
++            }
++        }
++        if !found {
++            return None;
++        }
++    }
++    Some((floats, transforms))
++}
+--- a/servo-layout/layout_impl.rs
++++ b/servo-layout/layout_impl.rs
+@@ -48,7 +48,7 @@
+ use script_traits::{DrawAPaintImageResult, PaintWorkletError, Painter, ScriptThreadMessage};
+ use servo_arc::Arc as ServoArc;
+ use servo_base::Epoch;
+-use servo_base::id::{PipelineId, WebViewId};
++use servo_base::id::{PipelineId, ScrollTreeNodeId, WebViewId};
+ use servo_base::text::{Utf32CodeUnits, Utf32CodeUnitsOrNodeOffset};
+ use servo_config::opts::{self, DiagnosticsLogging, DiagnosticsLoggingOption};
+ use servo_config::pref;
+@@ -182,6 +182,14 @@
+     /// layout trees remain the same.
+     need_new_display_list: Cell<bool>,
+ 
++    /// Tern patch: the compositor-animation bindings of the current display list.
++    tern_bindings: RefCell<Vec<crate::display_list::tern_compositor::Binding>>,
++    /// Tern patch: compositor-only frames ran since the stacking context tree was built,
++    /// so its transforms are older than the fragments' styles.
++    tern_stale_stacking_context_tree: Cell<bool>,
++    /// Tern patch: compositor-only changes not yet sent to the compositor.
++    tern_pending_changes: RefCell<Vec<(usize, u8)>>,
++
+     /// Whether or not cumulative containing blocks offsets have been set into the
+     /// [`FragmentTree`]. This typically happens during [`StackingContextTree`]
+     /// construction, but if a layout query needs these value beforehand, they are
+@@ -213,6 +221,8 @@
+ 
+     /// Cross-process access to the `Paint` API.
+     paint_api: CrossProcessPaintApi,
++    /// Tern patch (CSS masking): alpha mask image keys derived from mask images.
++    mask_keys: Arc<parking_lot::Mutex<HashMap<webrender_api::ImageKey, Option<webrender_api::ImageKey>>>>,
+ 
+     /// Debug options, copied from configuration to this `LayoutThread` in order
+     /// to avoid having to constantly access the thread-safe global options.
+@@ -904,11 +914,15 @@
+             device_has_changed: false,
+             need_containing_block_calculation: Cell::new(false),
+             need_new_display_list: Cell::new(false),
++            tern_bindings: Default::default(),
++            tern_stale_stacking_context_tree: Cell::new(false),
++            tern_pending_changes: Default::default(),
+             need_new_stacking_context_tree: Cell::new(false),
+             box_tree: Default::default(),
+             fragment_tree: Default::default(),
+             stacking_context_tree: Default::default(),
+             paint_api: config.paint_api,
++            mask_keys: Default::default(),
+             stylist: Stylist::new(device, QuirksMode::NoQuirks),
+             resolved_images_cache: Default::default(),
+             debug: opts::get().debug.clone(),
+@@ -1120,6 +1134,9 @@
+ 
+         let image_resolver = Arc::new(ImageResolver {
+             origin: reflow_request.origin.clone(),
++            paint_api: Mutex::new(self.paint_api.clone()),
++            webview_id: self.webview_id,
++            mask_keys: self.mask_keys.clone(),
+             image_cache: self.image_cache.clone(),
+             resolved_images_cache: self.resolved_images_cache.clone(),
+             pending_images: Mutex::default(),
+@@ -1137,6 +1154,14 @@
+                 .map(|accessibility| std::mem::take(&mut accessibility.damage)),
+         );
+ 
++        // Tern patch: compositor-driven animations (see `display_list::tern_compositor`).
++        crate::display_list::tern_compositor::set_animations(&reflow_request.animations);
++        script::tern_compositor::reset();
++        let tern_rebuild_pending = self.need_new_display_list.get() ||
++            self.need_new_stacking_context_tree.get() ||
++            self.previously_highlighted_dom_node.get() != reflow_request.highlighted_dom_node;
++        let tern_is_rendering_update = matches!(reflow_request.reflow_goal, ReflowGoal::UpdateTheRendering);
++
+         let (mut reflow_phases_run, iframe_sizes, changed_web_fonts) = self
+             .restyle_and_build_trees(
+                 &mut reflow_request,
+@@ -1146,6 +1171,84 @@
+                 accessibility_damage.as_mut(),
+             );
+ 
++        // Tern patch: when the only style changes were to properties bound to WebRender
++        // properties, don't rebuild the stacking context tree and display list: the changes
++        // are queued (style queries flush animation styles before each frame) and the
++        // rendering update sends just the new values. Layout queries that need geometry get
++        // the bound transforms patched into the stacking context tree below.
++        let tern_changes = script::tern_compositor::take_changes();
++        let tern_clean = !tern_rebuild_pending &&
++            !reflow_phases_run.contains(ReflowPhasesRun::RanLayout) &&
++            self.fragment_tree.borrow().is_some();
++        match tern_changes {
++            Some(changes) if tern_clean => {
++                let mut pending = self.tern_pending_changes.borrow_mut();
++                for change in changes {
++                    if !pending.contains(&change) {
++                        pending.push(change);
++                    }
++                }
++                let values = crate::display_list::tern_compositor::values_for_bindings(
++                    &self.tern_bindings.borrow(),
++                    &pending,
++                );
++                match values {
++                    Some((floats, transforms)) if !pending.is_empty() => {
++                        self.need_new_display_list.set(false);
++                        self.need_new_stacking_context_tree.set(false);
++                        self.tern_stale_stacking_context_tree.set(true);
++                        if tern_is_rendering_update && floats.is_empty() && transforms.is_empty() {
++                            // Only culled elements changed: nothing on screen changes.
++                            pending.clear();
++                        } else if tern_is_rendering_update {
++                            pending.clear();
++                            self.paint_api
++                                .tern_update_animated_properties(self.webview_id, floats, transforms);
++                            // A frame is produced from the new values, as for a display list.
++                            reflow_phases_run.insert(ReflowPhasesRun::BuiltDisplayList);
++                        }
++                    },
++                    // Nothing pending, or a change the bindings cannot express: normal path.
++                    _ => pending.clear(),
++                }
++            },
++            _ => self.tern_pending_changes.borrow_mut().clear(),
++        }
++
++        // Tern patch: layout queries after compositor-only frames see current transforms:
++        // patch the bound reference frames of the stacking context tree (opacity does not
++        // affect geometry). If a value cannot be computed, rebuild instead.
++        if !tern_is_rendering_update &&
++            !self.need_new_stacking_context_tree.get() &&
++            ReflowPhases::necessary(&reflow_request.reflow_goal)
++                .contains(ReflowPhases::StackingContextTreeConstruction) &&
++            self.tern_stale_stacking_context_tree.replace(false)
++        {
++            let mut tree = self.stacking_context_tree.borrow_mut();
++            let mut patched = tree.is_some();
++            if let Some(tree) = tree.as_mut() {
++                let updates: Vec<_> = tree
++                    .tern_transform_bindings
++                    .iter()
++                    .map(|(index, b)| (*index, b.fragment.calculate_transform_matrix(&b.border_rect)))
++                    .collect();
++                for (index, transform) in updates {
++                    match transform {
++                        Some(transform) => tree
++                            .paint_info
++                            .scroll_tree
++                            .tern_set_reference_frame_transform(ScrollTreeNodeId { index }, transform),
++                        None => patched = false,
++                    }
++                }
++            }
++            drop(tree);
++            if !patched {
++                self.need_new_stacking_context_tree.set(true);
++                self.need_new_display_list.set(true);
++            }
++        }
++
+         if self.build_stacking_context_tree_for_reflow(&reflow_request) {
+             reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
+         }
+@@ -1493,6 +1596,24 @@
+             run_layout()
+         });
+ 
++        // Tern patch: measure size containers for container queries (see
++        // `script::tern_container_queries`); only once a page has queried one.
++        if script::tern_container_queries::containers_queried() {
++            fragment_tree.find(|fragment, _, _| {
++                if let crate::fragment_tree::Fragment::Box(b) = fragment {
++                    let is_container = !b.style().get_box().container_type.is_empty();
++                    if is_container &&
++                        let Some(tag) = fragment.tag() &&
++                        tag.pseudo_element_chain.is_empty()
++                    {
++                        let size = b.content_rect().size;
++                        script::tern_container_queries::push_measurement(tag.node.0, size.width.0, size.height.0);
++                    }
++                }
++                None::<()>
++            });
++        }
++
+         *self.fragment_tree.borrow_mut() = Some(fragment_tree);
+ 
+         if self.debug.is_enabled(DiagnosticsLoggingOption::StyleTree) {
+@@ -1673,6 +1794,20 @@
+             &stacking_context_tree.paint_info,
+             built_display_list,
+         );
++
++        // Tern patch: the compositor-animation bindings of this display list.
++        {
++            let mut bindings: Vec<_> = stacking_context_tree
++                .tern_transform_bindings
++                .iter()
++                .map(|(_, binding)| binding.clone())
++                .collect();
++            bindings.extend(stacking_context_tree.tern_opacity_bindings.iter().cloned());
++            bindings.extend(stacking_context_tree.tern_culled.iter().cloned());
++            crate::display_list::tern_compositor::publish(self as *const Self as usize, &bindings);
++            *self.tern_bindings.borrow_mut() = bindings;
++            self.tern_stale_stacking_context_tree.set(false);
++        }
+ 
+         let (keys, instance_keys) = self
+             .font_context
+--- a/servo-layout/query.rs
++++ b/servo-layout/query.rs
+@@ -138,6 +138,46 @@
+     area: BoxAreaType,
+ ) -> CSSPixelRectVec {
+     let fragments = node.fragments_for_pseudo(None);
++
++    // Tern patch: text nodes have no fragments of their own; their text fragments live in the
++    // parent's fragment tree (one per line). Collect those, so Range.getClientRects() and
++    // getBoundingClientRect() over text are not empty.
++    if fragments.is_empty() && node.is_text_node() {
++        #[expect(unsafe_code)]
++        let Some(parent) = (unsafe { node.dangerous_dom_parent() }) else {
++            return Default::default();
++        };
++        let parent_fragments = parent.fragments_for_pseudo(None);
++        let transform =
++            root_transform_for_fragments(&stacking_context_tree.paint_info.scroll_tree, &parent_fragments);
++        let mut rects = Vec::new();
++        // Range.getClientRects() on a partially selected node: only these characters.
++        let text_range = script::tern_text_range::current_text_range();
++        for fragment in &parent_fragments {
++            let Some(content) = fragment.cumulative_box_area_rect(BoxAreaType::Content, layout_thread.into()) else {
++                continue;
++            };
++            if let Some(children) = fragment.children() {
++                collect_text_rects(&children, content.origin.to_vector(), node.opaque(), parent.opaque(), text_range, &mut rects);
++            }
++        }
++        // One rect per line, like other engines: merge fragments that share a line box.
++        let mut merged: Vec<PhysicalRect<Au>> = Vec::with_capacity(rects.len());
++        for r in rects {
++            match merged.last_mut() {
++                Some(last) if last.origin.y == r.origin.y && last.size.height == r.size.height => {
++                    *last = last.union(&r);
++                },
++                _ => merged.push(r),
++            }
++        }
++        let rects = merged;
++        return match transform {
++            Some(transform) => rects.into_iter().filter_map(|r| transform_au_rectangle(r, transform)).collect(),
++            None => rects.into_iter().map(|r| Rect::new(r.origin, Size2D::zero())).collect(),
++        };
++    }
++
+     let transform =
+         root_transform_for_fragments(&stacking_context_tree.paint_info.scroll_tree, &fragments);
+ 
+@@ -154,6 +194,96 @@
+     rects
+         .filter_map(move |rect| transform_au_rectangle(rect, transform))
+         .collect()
++}
++
++/// Tern patch: rects (in the coordinate space of `offset`) of the text fragments for `text`,
++/// descending only into anonymous fragments and fragments of `parent` (its inline boxes).
++fn collect_text_rects(
++    children: &[Fragment],
++    offset: euclid::Vector2D<Au, CSSPixel>,
++    text: OpaqueNode,
++    parent: OpaqueNode,
++    range: Option<servo_base::text::RangeAny<Utf32CodeUnits>>,
++    out: &mut Vec<PhysicalRect<Au>>,
++) {
++    for child in children {
++        let tag = child.tag();
++        match child {
++            Fragment::Text(t) => {
++                if tag.is_some_and(|tag| tag.node == text) {
++                    let rect = t.base.rect();
++                    match range {
++                        None => out.push(rect.translate(offset)),
++                        Some(range) => {
++                            if let Some((start_x, end_x)) = text_fragment_span(t, range) {
++                                let r = PhysicalRect::new(
++                                    euclid::Point2D::new(rect.origin.x + start_x, rect.origin.y),
++                                    euclid::Size2D::new(end_x - start_x, rect.size.height),
++                                );
++                                out.push(r.translate(offset));
++                            }
++                        },
++                    }
++                }
++            },
++            _ => {
++                if tag.is_some_and(|tag| tag.node != parent) {
++                    continue;
++                }
++                let Some(base) = child.base() else { continue };
++                let child_offset = offset + base.rect().origin.to_vector();
++                drop(base);
++                if let Some(grandchildren) = child.children() {
++                    collect_text_rects(&grandchildren, child_offset, text, parent, range, out);
++                }
++            },
++        }
++    }
++}
++
++/// Tern patch: horizontal span (start and end advance from the fragment's left edge) of the
++/// characters of `dom_range` within text fragment `t`, or `None` if the fragment holds none
++/// of them. Same glyph walk as the selection painting in `display_list`.
++fn text_fragment_span(
++    t: &crate::fragment_tree::TextFragment,
++    dom_range: servo_base::text::RangeAny<Utf32CodeUnits>,
++) -> Option<(Au, Au)> {
++    let range = t.run_data.map_dom_range_to_transformed_range(dom_range);
++    let fragment_range = &t.character_range_in_dom_node;
++    if fragment_range.start >= range.end || fragment_range.end <= range.start || t.is_empty_for_text_cursor {
++        return None;
++    }
++    let mut index = fragment_range.start;
++    let mut advance = Au::zero();
++    let mut start_x = None;
++    let mut end_x = None;
++    for store in t.glyphs.iter() {
++        let count = store.character_count();
++        if index + count <= range.start {
++            advance += store.total_advance() + t.justification_adjustment * store.total_word_separators() as i32;
++            index += count;
++            continue;
++        }
++        if index >= range.end {
++            break;
++        }
++        for glyph in store.glyphs() {
++            if index >= range.start && start_x.is_none() {
++                start_x = Some(advance);
++            }
++            index += glyph.character_count();
++            advance += glyph.advance();
++            if glyph.char_is_word_separator() {
++                advance += t.justification_adjustment;
++            }
++            if index <= range.end {
++                end_x = Some(advance);
++            }
++        }
++    }
++    let start_x = start_x.unwrap_or(advance);
++    let end_x = end_x.unwrap_or(advance).max(start_x);
++    Some((start_x, end_x))
+ }
+ 
+ pub fn process_client_rect_request(node: ServoLayoutNode<'_>) -> Rect<i32, CSSPixel> {
+--- a/servo-layout/replaced.rs
++++ b/servo-layout/replaced.rs
+@@ -159,6 +159,8 @@
+     Canvas(CanvasInfo),
+     Video(VideoInfo),
+     SVGElement {
++        /// Tern patch: earlier images, painted while `vector_image` is being made.
++        tern_previous: Vec<VectorImage>,
+         vector_image: Option<VectorImage>,
+         has_viewbox: bool,
+     },
+@@ -309,6 +311,25 @@
+             Some(svg_source_result) => svg_source_result.ok(),
+         };
+ 
++        // Tern patch: the subtree changed. Keep showing the current image and have script make
++        // a new one (it waits for one already being made).
++        if svg_data.tern_stale && svg_source.is_some() {
++            context
++                .image_resolver
++                .queue_svg_element_for_serialization(node);
++        }
++        let mut tern_previous = Vec::new();
++        for url in svg_data.tern_previous {
++            if let Ok(Image::Vector(image)) = context.image_resolver.get_cached_image_for_url(
++                node.opaque(),
++                url,
++                LayoutImageDestination::BoxTreeConstruction,
++                InternalRequest::Yes,
++            ) {
++                tern_previous.push(image);
++            }
++        }
++
+         let cached_image = svg_source.and_then(|svg_source| {
+             context
+                 .image_resolver
+@@ -322,16 +343,16 @@
+         });
+ 
+         let vector_image = cached_image.map(|image| match image {
+-            Image::Vector(mut vector_image) => {
+-                vector_image.svg_id = Some(svg_data.svg_id);
+-                vector_image
+-            },
++            // Tern patch: script drops replaced images itself (no `svg_id`), once they are
++            // no longer painted.
++            Image::Vector(vector_image) => vector_image,
+             _ => unreachable!("SVG element can't contain a raster image."),
+         });
+ 
+         (
+             ReplacedContentKind::SVGElement {
+                 vector_image,
++                tern_previous,
+                 has_viewbox: svg_data.view_box.is_some(),
+             },
+             natural_size,
+@@ -625,9 +646,10 @@
+             },
+             ReplacedContentKind::SVGElement {
+                 vector_image,
++                tern_previous,
+                 has_viewbox,
+             } => {
+-                let Some(vector_image) = vector_image else {
++                let Some(vector_image) = vector_image.as_ref().or(tern_previous.first()) else {
+                     return vec![];
+                 };
+ 
+@@ -665,6 +687,16 @@
+                         tag.node,
+                         vector_image.svg_id,
+                     )
++                    .or_else(|| {
++                        tern_previous.iter().find_map(|image| {
++                            layout_context.image_resolver.rasterize_vector_image(
++                                image.id,
++                                raster_size,
++                                tag.node,
++                                None,
++                            )
++                        })
++                    })
+                     .and_then(|image| image.id)
+                     .map(|image_key| {
+                         Fragment::Image(Arc::new(ImageFragment {
+--- a/servo-layout/style_ext.rs
++++ b/servo-layout/style_ext.rs
+@@ -353,6 +353,8 @@
+     fn used_transform_style(&self, fragment_flags: FragmentFlags) -> ComputedTransformStyle;
+     fn establishes_block_formatting_context(&self, fragment_flags: FragmentFlags) -> bool;
+     fn establishes_stacking_context(&self, fragment_flags: FragmentFlags) -> bool;
++    /// Tern patch: whether any `mask-image` layer is set (CSS Masking).
++    fn has_mask_image(&self) -> bool;
+     fn establishes_scroll_container(&self, fragment_flags: FragmentFlags) -> bool;
+     fn establishes_or_extends_3d_rendering_context(&self, fragment_flags: FragmentFlags) -> bool;
+     fn establishes_containing_block_for_absolute_descendants(
+@@ -721,6 +723,7 @@
+             !effects.filter.0.is_empty() ||
+             !effects.clip.is_auto() ||
+             self.get_svg().clip_path != ClipPath::None ||
++            self.has_mask_image() ||
+             self.get_box().isolation == ComputedIsolation::Isolate ||
+             effects.mix_blend_mode != ComputedMixBlendMode::Normal
+         {
+@@ -780,6 +783,14 @@
+     }
+ 
+     /// Returns true if this fragment establishes a new stacking context and false otherwise.
++    fn has_mask_image(&self) -> bool {
++        self.get_svg()
++            .mask_image
++            .0
++            .iter()
++            .any(|layer| !matches!(layer, ComputedImageLayer::None))
++    }
++
+     fn establishes_stacking_context(&self, fragment_flags: FragmentFlags) -> bool {
+         // From <https://www.w3.org/TR/css-will-change/#valdef-will-change-custom-ident>:
+         // > If any non-initial value of a property would create a stacking context on the element,
+@@ -873,6 +884,12 @@
+         // > A computed value of other than `none` results in the creation of a stacking context.
+         // Note `will-change: clip-path` is handled above by `STACKING_CONTEXT_UNCONDITIONAL`.
+         if self.get_svg().clip_path != ClipPath::None {
++            return true;
++        }
++
++        // Tern patch. From <https://drafts.fxtf.org/css-masking-1/#the-mask-image>
++        // > A computed value of other than none results in the creation of a stacking context.
++        if self.has_mask_image() {
+             return true;
+         }
+ 

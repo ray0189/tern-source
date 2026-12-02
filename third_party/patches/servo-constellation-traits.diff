@@ -1,0 +1,225 @@
+# servo-constellation-traits 0.8.0 (crates.io) -> Tern
+--- a/servo-constellation-traits/from_script_message.rs
++++ b/servo-constellation-traits/from_script_message.rs
+@@ -45,6 +45,10 @@
+ #[cfg(feature = "webgpu")]
+ use webgpu_traits::{WebGPU, WebGPUAdapterResponse};
+ 
++use net_traits::service_worker::{
++    ServiceWorkerControllerInfo, ServiceWorkerFetchDispatch, ServiceWorkerRegistrationRecord,
++};
++
+ use crate::structured_data::{BroadcastChannelMsg, StructuredSerializedData};
+ use crate::{
+     LogEntry, MessagePortMsg, PortMessageTask, PortTransferInfo, SessionHistoryTraversalRequest,
+@@ -95,12 +99,47 @@
+         state: ServiceWorkerState,
+         /// The script url origin.
+         origin: ImmutableOrigin,
++        /// Tern: the scope of the worker's registration.
++        scope_url: ServoUrl,
++        /// Tern: the worker's script.
++        script_url: ServoUrl,
+     },
++    /// Tern: the manager is ready to receive fetches from net.
++    RegisterFetchHandler(GenericSender<ServiceWorkerFetchDispatch>),
++    /// Tern: persist a registration with an active worker.
++    StoreRegistration(ServiceWorkerRegistrationRecord),
++    /// Tern: forget a persisted registration (by scope).
++    RemoveRegistration(ServoUrl),
++    /// Tern: <https://w3c.github.io/ServiceWorker/#dom-clients-claim>: make every same-origin
++    /// window client in `controller.scope` controlled by `controller`.
++    ClaimClients {
++        controller: ServiceWorkerControllerInfo,
++        reply: GenericSender<Vec<ServiceWorkerClientInfo>>,
++    },
++    /// Tern: list the window clients of the manager's origin
++    /// (<https://w3c.github.io/ServiceWorker/#dom-clients-matchall>).
++    ListClients(GenericSender<Vec<ServiceWorkerClientInfo>>),
++    /// Tern: deliver `Client.postMessage()` to a window client.
++    PostMessageToClient {
++        client: PipelineId,
++        message: StructuredSerializedData,
++        source: ServiceWorkerId,
++        scope_url: ServoUrl,
++        script_url: ServoUrl,
++    },
+ }
+ 
++/// Tern: a window client as seen by a service worker.
++#[derive(Clone, Debug, Deserialize, Serialize)]
++pub struct ServiceWorkerClientInfo {
++    pub pipeline_id: PipelineId,
++    pub url: ServoUrl,
++    pub top_level: bool,
++}
++
+ /// <https://w3c.github.io/ServiceWorker/#dfn-state>
+ /// A service worker has an associated state, which is one of:
+-#[derive(Clone, Debug, Deserialize, Serialize)]
++#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+ pub enum ServiceWorkerState {
+     /// "parsed".
+     /// It is initially "parsed".
+@@ -179,6 +218,12 @@
+ 
+     /// If this request is for the initial about:blank document.
+     pub is_initial_about_blank: bool,
++
++    /// Tern patch: for a navigation in a nested browsing context, the site of its top-level
++    /// document. Set by the constellation (from its frame tree, not from content) when it
++    /// creates the pipeline; the network layer uses it to treat the load as third-party.
++    #[serde(default)]
++    pub tern_top_level_site: Option<net_traits::pub_domains::Site>,
+ }
+ 
+ impl LoadData {
+@@ -219,6 +264,7 @@
+             creation_sandboxing_flag_set,
+             container_document_encoding: None,
+             is_initial_about_blank: false,
++            tern_top_level_site: None,
+         }
+     }
+ 
+@@ -289,8 +335,15 @@
+ /// Channels to allow service worker manager to communicate with constellation and resource thread
+ #[derive(Deserialize, Serialize)]
+ pub struct SWManagerSenders {
+-    /// Sender of messages to the constellation.
+-    pub constellation_sender: GenericSender<ServiceWorkerManagerMsg>,
++    /// Sender of messages to the constellation. Tern: a per-origin callback, so the constellation
++    /// knows which origin a message comes from.
++    pub constellation_sender: GenericCallback<ServiceWorkerManagerMsg>,
++    /// Tern: base resources for the worker global scopes of this manager.
++    pub worker_init: WorkerGlobalScopeInit,
++    /// Tern: registrations persisted in the profile for this origin.
++    pub persisted_registrations: Vec<ServiceWorkerRegistrationRecord>,
++    /// Tern: lets the manager's process obtain pipeline namespaces (ids for workers).
++    pub namespace_request_sender: GenericSender<servo_base::id::PipelineNamespaceRequest>,
+     /// [`ResourceThreads`] for initating fetches or using i/o.
+     pub resource_threads: ResourceThreads,
+     /// [`CrossProcessPaintApi`] for communicating with `Paint`.
+@@ -315,10 +368,14 @@
+         url: ServoUrl,
+         source: ServiceWorkerId,
+         origin: ImmutableOrigin,
++        /// Tern: the window client the message is for (`Client.postMessage()`).
++        client: Option<PipelineId>,
+     },
+     /// <https://w3c.github.io/ServiceWorker/#algorithms>
+     HandleAlgorithm(ServiceWorkerAlgorithm),
+     SetNetworkOnlineState(bool),
++    /// Tern: a window client (document) went away.
++    ClientClosed(PipelineId),
+     /// Exit the service worker manager
+     Exit,
+ }
+@@ -377,6 +434,8 @@
+     pub scope_url: ServoUrl,
+     /// <https://w3c.github.io/ServiceWorker/#dfn-job-script-url>
+     pub script_url: ServoUrl,
++    /// Tern: "imports", "all" or "none".
++    pub update_via_cache: String,
+ }
+ 
+ /// <https://w3c.github.io/ServiceWorker/#algorithms>
+@@ -386,6 +445,13 @@
+     StartRegister(Job),
+     /// <https://w3c.github.io/ServiceWorker/#unregister>
+     Unregister(Job),
++    /// Tern: <https://w3c.github.io/ServiceWorker/#dom-serviceworkerregistration-update>
++    Update(Job),
++    /// Tern: <https://w3c.github.io/ServiceWorker/#dom-serviceworkercontainer-getregistrations>
++    GetRegistrations {
++        storage_key: ImmutableOrigin,
++        result_handler: GenericCallback<ServiceWorkerAlgorithmResult>,
++    },
+     /// <https://w3c.github.io/ServiceWorker/#match-service-worker-registration>
+     MatchServiceWorkerRegistration {
+         storage_key: ImmutableOrigin,
+@@ -405,6 +471,13 @@
+     /// <https://w3c.github.io/ServiceWorker/#match-service-worker-registration>
+     MatchServiceWorkerRegistration(Option<ServiceWorkerRegistrationInfo>),
+ 
++    /// Tern: result of `getRegistrations()`.
++    Registrations(Vec<ServiceWorkerRegistrationInfo>),
++
++    /// Tern: <https://w3c.github.io/ServiceWorker/#update-registration-state>, sent to the clients
++    /// that hold a registration object (fires `updatefound` when a worker starts installing).
++    RegistrationStateChanged(ServiceWorkerRegistrationInfo),
++
+     /// <https://w3c.github.io/ServiceWorker/#dom-client-postmessage-message-options>
+     /// Note: this is not algorithm; re-using algo channel for convenience.
+     MessageFromWorker {
+@@ -433,6 +506,8 @@
+     pub scope_things: Option<ScopeThings>,
+     /// <https://w3c.github.io/ServiceWorker/#job-storage-key>
+     pub storage_key: ImmutableOrigin,
++    /// Tern: <https://w3c.github.io/ServiceWorker/#dfn-job-update-via-cache-mode>
++    pub update_via_cache: String,
+ }
+ 
+ impl Job {
+@@ -454,6 +529,7 @@
+             referrer,
+             scope_things,
+             storage_key,
++            update_via_cache: "imports".to_owned(),
+         }
+     }
+ }
+@@ -479,8 +555,12 @@
+ /// This trait allows creating a `ServiceWorkerManager` without depending on the `script`
+ /// crate.
+ pub trait ServiceWorkerManagerFactory {
+-    /// Create a `ServiceWorkerManager`.
+-    fn create(sw_senders: SWManagerSenders, origin: ImmutableOrigin);
++    /// Create a `ServiceWorkerManager`. Tern: returns the manager thread, which a service worker
++    /// process must join (otherwise the process exits right away).
++    fn create(
++        sw_senders: SWManagerSenders,
++        origin: ImmutableOrigin,
++    ) -> Option<std::thread::JoinHandle<()>>;
+ }
+ 
+ /// Specifies the information required to load an auxiliary browsing context.
+@@ -583,6 +663,9 @@
+     pub webgl_chan: Option<WebGLChan>,
+     /// Whether or not Servo is online.
+     pub online: bool,
++    /// Tern patch: the creating environment's network partition key (its top-level site), so
++    /// a worker's requests get the same third-party cookie treatment as its creator's.
++    pub network_partition_key: Option<net_traits::pub_domains::Site>,
+ }
+ 
+ /// Message delivered to a worker event loop to run animation frame callbacks.
+@@ -764,6 +847,17 @@
+     GetChildBrowsingContextId(
+         BrowsingContextId,
+         usize,
++        GenericSender<Option<BrowsingContextId>>,
++    ),
++    /// Tern patch: a browsing context's target name changed (`window.name`, `<iframe name>`,
++    /// `window.open` target). Accepted only from that context's own or its parent's pipeline.
++    SetBrowsingContextName(BrowsingContextId, String),
++    /// Tern patch: the first child of a browsing context with the given target name, for
++    /// cross-origin `parent.frames[name]`
++    /// (<https://html.spec.whatwg.org/multipage/#document-tree-child-navigable-target-name-property-set>).
++    GetChildBrowsingContextIdByName(
++        BrowsingContextId,
++        String,
+         GenericSender<Option<BrowsingContextId>>,
+     ),
+     /// Get the origin of the document corresponding to the given pipeline
+--- a/servo-constellation-traits/lib.rs
++++ b/servo-constellation-traits/lib.rs
+@@ -48,6 +48,8 @@
+ pub enum EmbedderToConstellationMessage {
+     /// Exit the constellation.
+     Exit,
++    /// Tern: stop every service worker and forget all registrations (clear site data).
++    ClearServiceWorkers,
+     /// Whether to allow script to navigate.
+     AllowNavigationResponse(PipelineId, bool),
+     /// Request to load a page, with optionally additional data in [`URLRequest`].

@@ -1,0 +1,72 @@
+# servo-paint-api 0.8.0 (crates.io) -> Tern
+--- a/servo-paint-api/display_list.rs
++++ b/servo-paint-api/display_list.rs
+@@ -483,6 +483,30 @@
+ }
+ 
+ impl ScrollTree {
++    /// Tern patch: replace the transform of reference frame `id` (a compositor-animated
++    /// transform whose display list binding was updated without rebuilding this tree), so
++    /// layout queries see the current value.
++    pub fn tern_set_reference_frame_transform(
++        &mut self,
++        id: ScrollTreeNodeId,
++        transform: webrender_api::units::LayoutTransform,
++    ) {
++        if let Some(node) = self.nodes.get_mut(id.index) &&
++            let SpatialTreeNodeInfo::ReferenceFrame(info) = &mut node.info
++        {
++            info.transform = transform.into();
++        }
++        self.tern_clear_cached_transforms(id);
++    }
++
++    fn tern_clear_cached_transforms(&self, id: ScrollTreeNodeId) {
++        let Some(node) = self.nodes.get(id.index) else { return };
++        node.transformation_cache.set(None);
++        for child in node.children.clone() {
++            self.tern_clear_cached_transforms(child);
++        }
++    }
++
+     /// Add a scroll node to this ScrollTree returning the id of the new node.
+     pub fn add_scroll_tree_node(
+         &mut self,
+--- a/servo-paint-api/lib.rs
++++ b/servo-paint-api/lib.rs
+@@ -85,6 +85,14 @@
+ /// Messages from (or via) the constellation thread to `Paint`.
+ #[derive(Deserialize, IntoStaticStr, Serialize)]
+ pub enum PaintMessage {
++    /// Tern patch: new values for the `opacity` (floats) and transform property bindings of
++    /// compositor-animated elements in a webview, sent instead of a whole display list when
++    /// only those properties changed. Followed by `GenerateFrame` as for a display list.
++    TernUpdateAnimatedProperties(
++        WebViewId,
++        Vec<webrender_api::PropertyValue<f32>>,
++        Vec<webrender_api::PropertyValue<webrender_api::units::LayoutTransform>>,
++    ),
+     /// Alerts `Paint` that the given pipeline has changed whether it is running animations.
+     ChangeRunningAnimationsState(WebViewId, PipelineId, AnimationState),
+     /// Updates the frame tree for the given webview.
+@@ -358,6 +366,20 @@
+ 
+         if let Err(error) = display_list_data_sender.send(display_list_data) {
+             warn!("Error sending display list: {error}");
++        }
++    }
++
++    /// Tern patch: send new values for compositor-animated property bindings.
++    pub fn tern_update_animated_properties(
++        &self,
++        webview_id: WebViewId,
++        floats: Vec<webrender_api::PropertyValue<f32>>,
++        transforms: Vec<webrender_api::PropertyValue<webrender_api::units::LayoutTransform>>,
++    ) {
++        if let Err(error) = self.0.send(PaintMessage::TernUpdateAnimatedProperties(
++            webview_id, floats, transforms,
++        )) {
++            warn!("Error sending animated properties: {error}");
+         }
+     }
+ 

@@ -1,0 +1,2028 @@
+# servo-net 0.8.0 (crates.io) -> Tern
+--- a/servo-net/Cargo.toml
++++ b/servo-net/Cargo.toml
+@@ -313,6 +313,7 @@
+     "macros",
+     "rt-multi-thread",
+     "sync",
++    "time",
+ ]
+ 
+ [dependencies.tokio-rustls]
+@@ -342,6 +343,9 @@
+ 
+ [dependencies.tungstenite]
+ version = "0.30"
++
++[dependencies.walkdir]
++version = "2.5"
+ 
+ [dependencies.url]
+ version = "2.5"
+--- a/servo-net/connector.rs
++++ b/servo-net/connector.rs
+@@ -549,7 +549,20 @@
+             ocsp_response,
+             now,
+         ) {
+-            Ok(result) => return Ok(result),
++            // Tern patch: a chain the platform accepted is also checked against the leaf's
++            // CRL (soft-fail; see tern_revocation.rs).
++            Ok(result) => match crate::tern_revocation::check(
++                end_entity,
++                intermediates,
++                server_name,
++                now,
++                &CRYPTO_PROVIDER_CACHE,
++            ) {
++                Ok(()) => return Ok(result),
++                // A revoked certificate is not overridable (as in Chrome): no exception, no
++                // "allow temporarily" on the error page.
++                Err(error) => return Err(error),
++            },
+             Err(error) => error,
+         };
+ 
+@@ -677,5 +690,10 @@
+         // limit controls the maximum idle connections per host, which we still don't want to grow
+         // without bound.
+         .pool_max_idle_per_host(6)
++        // Tern patch: hyper's default HTTP/2 header-list limit is 16 KiB. Large sites
++        // (e.g. youtube.com: ~12.4 KiB of response headers plus HTTP/2's 32-byte per-entry
++        // overhead and cookies) exceed it and the stream is reset locally with
++        // PROTOCOL_ERROR. Chromium and Firefox accept 256 KiB.
++        .http2_max_header_list_size(256 * 1024)
+         .build(InstrumentedConnector::from(connector))
+ }
+--- a/servo-net/cookie.rs
++++ b/servo-net/cookie.rs
+@@ -39,6 +39,10 @@
+     pub creation_time: SystemTime,
+     pub last_access: SystemTime,
+     pub expiry_time: Option<SystemTime>,
++    /// Tern patch: the top-level site (ASCII serialization, e.g. `https://example.com`) this
++    /// cookie is partitioned under (CHIPS `Partitioned`), or `None` for an unpartitioned cookie.
++    #[serde(default)]
++    pub partition_key: Option<String>,
+ }
+ 
+ impl ServoCookie {
+@@ -276,6 +280,7 @@
+             creation_time: SystemTime::now(),
+             last_access: SystemTime::now(),
+             expiry_time,
++            partition_key: None,
+         })
+     }
+ 
+--- a/servo-net/cookie_storage.rs
++++ b/servo-net/cookie_storage.rs
+@@ -27,8 +27,60 @@
+     version: u32,
+     cookies_map: HashMap<String, Vec<ServoCookie>>,
+     max_per_host: usize,
++    /// Tern patch: third-party cookie policy (set by the embedder, not persisted).
++    #[serde(skip, default)]
++    third_party: ThirdPartyPolicy,
+ }
+ 
++/// Tern patch: third-party cookie policy.
++///
++/// A request is third-party when its URL's site differs from the top-level site of the
++/// document (or worker) it belongs to (`Request::client.network_partition_key`); top-level
++/// navigations are first-party. With `block` set, third-party requests neither send nor store
++/// unpartitioned cookies (unless the top-level site is in `allowed_on`); CHIPS `Partitioned`
++/// cookies always work, keyed by the top-level site.
++#[derive(Clone, Debug, MallocSizeOf)]
++pub struct ThirdPartyPolicy {
++    pub block: bool,
++    /// Top-level sites (ASCII serialization) where third-party cookies are allowed.
++    pub allowed_on: std::collections::HashSet<String>,
++}
++
++impl Default for ThirdPartyPolicy {
++    fn default() -> Self {
++        Self { block: true, allowed_on: Default::default() }
++    }
++}
++
++/// Tern patch: the cookie context of one access (see [`ThirdPartyPolicy`]).
++#[derive(Clone, Debug, PartialEq)]
++pub enum CookieContext {
++    /// Same site as the top-level document (or a top-level navigation). Holds that site.
++    FirstParty(String),
++    /// Cross-site to the top-level document. Holds the top-level site.
++    ThirdParty(String),
++}
++
++impl CookieContext {
++    /// `top_site` is the request's network partition key; `None` means first-party.
++    pub fn new(url: &ServoUrl, top_site: Option<&net_traits::pub_domains::Site>) -> Self {
++        let own = net_traits::pub_domains::Site::from_origin(&url.origin());
++        match top_site {
++            Some(top) if *top != own => CookieContext::ThirdParty(site_key(top)),
++            _ => CookieContext::FirstParty(site_key(&own)),
++        }
++    }
++
++    /// The partition a `Partitioned` cookie set in this context belongs to.
++    fn partition(&self) -> &str {
++        match self {
++            CookieContext::FirstParty(site) | CookieContext::ThirdParty(site) => site,
++        }
++    }
++}
++
++pub use net_traits::pub_domains::site_key;
++
+ #[derive(Debug)]
+ pub enum RemoveCookieError {
+     Overlapping,
+@@ -41,9 +93,82 @@
+             version: 1,
+             cookies_map: HashMap::new(),
+             max_per_host: max_cookies,
++            third_party: ThirdPartyPolicy::default(),
+         }
+     }
+ 
++    /// Tern patch: replace the third-party cookie policy.
++    pub fn set_third_party_policy(&mut self, policy: ThirdPartyPolicy) {
++        self.third_party = policy;
++    }
++
++    /// Tern patch: whether unpartitioned cookies are usable in `context`.
++    fn unpartitioned_allowed(&self, context: &CookieContext) -> bool {
++        match context {
++            CookieContext::FirstParty(_) => true,
++            CookieContext::ThirdParty(top) => !self.third_party.block || self.third_party.allowed_on.contains(top),
++        }
++    }
++
++    /// Tern patch: whether a stored cookie is visible in `context`.
++    fn visible_in(&self, cookie: &ServoCookie, context: &CookieContext) -> bool {
++        match &cookie.partition_key {
++            None => self.unpartitioned_allowed(context),
++            Some(key) => key == context.partition(),
++        }
++    }
++
++    /// Tern patch: store a cookie set in `context` (from a response or `document.cookie`).
++    /// `Partitioned` cookies (which must be `Secure`) are keyed by the context's partition;
++    /// unpartitioned ones are dropped where third-party cookies are blocked.
++    pub fn push_in(&mut self, mut cookie: ServoCookie, url: &ServoUrl, source: CookieSource, context: &CookieContext) {
++        if cookie.cookie.partitioned().unwrap_or(false) {
++            if !cookie.cookie.secure().unwrap_or(false) {
++                return;
++            }
++            cookie.partition_key = Some(context.partition().to_owned());
++        } else if !self.unpartitioned_allowed(context) {
++            info!("tern: blocked third-party cookie {} for {}", cookie.cookie.name(), url);
++            return;
++        }
++        self.push(cookie, url, source);
++    }
++
++    /// Tern patch: `cookies_for_url` in `context`.
++    pub fn cookies_for_url_in(&mut self, url: &ServoUrl, source: CookieSource, context: &CookieContext) -> Option<String> {
++        let list: Vec<String> = self
++            .cookies_data_for_url_in(url, source, context.clone())
++            .map(|c| format!("{}={}", c.name(), c.value()))
++            .collect();
++        if list.is_empty() { None } else { Some(list.join("; ")) }
++    }
++
++    /// Tern patch: `cookies_data_for_url` in `context`.
++    pub fn cookies_data_for_url_in<'a>(
++        &'a mut self,
++        url: &'a ServoUrl,
++        source: CookieSource,
++        context: CookieContext,
++    ) -> impl Iterator<Item = cookie::Cookie<'static>> + 'a {
++        let domain = reg_host(url.host_str().unwrap_or(""));
++        let visible: Vec<bool> = self
++            .cookies_map
++            .get(&domain)
++            .map(|cookies| cookies.iter().map(|c| self.visible_in(c, &context)).collect())
++            .unwrap_or_default();
++        let cookies = self.cookies_map.entry(domain).or_default();
++        cookies
++            .iter_mut()
++            .zip(visible)
++            .filter(move |(c, visible)| *visible && c.appropriate_for_url(url, source))
++            .map(|(c, _)| c)
++            .sorted_by(|a: &&mut ServoCookie, b: &&mut ServoCookie| CookieStorage::cookie_comparator(a, b))
++            .map(|c| {
++                c.touch();
++                c.cookie.clone()
++            })
++    }
++
+     // http://tools.ietf.org/html/rfc6265#section-5.3
+     pub fn remove(
+         &mut self,
+@@ -79,7 +204,9 @@
+         let position = cookies.iter().position(|c| {
+             c.cookie.domain() == cookie.cookie.domain() &&
+                 c.cookie.path() == cookie.cookie.path() &&
+-                c.cookie.name() == cookie.cookie.name()
++                c.cookie.name() == cookie.cookie.name() &&
++                // Tern patch: a partitioned cookie only replaces one in the same partition.
++                c.partition_key == cookie.partition_key
+         });
+ 
+         if let Some(ind) = position {
+@@ -169,6 +296,13 @@
+             cookie.creation_time = old_cookie.creation_time;
+         }
+ 
++        // Backport of servo/servo#49843 (22b793144b): an already-expired cookie is never
++        // stored. Setting one is how sites delete cookies, and the existing cookie (if any) has
++        // already been removed above.
++        if is_cookie_expired(&cookie) {
++            return;
++        }
++
+         // Step 12
+         let domain = reg_host(cookie.cookie.domain().as_ref().unwrap_or(&""));
+         let cookies = self.cookies_map.entry(domain).or_default();
+@@ -273,21 +407,9 @@
+         url: &'a ServoUrl,
+         source: CookieSource,
+     ) -> impl Iterator<Item = cookie::Cookie<'static>> + 'a {
+-        let domain = reg_host(url.host_str().unwrap_or(""));
+-        let cookies = self.cookies_map.entry(domain).or_default();
+-
+-        cookies
+-            .iter_mut()
+-            .filter(move |c| c.appropriate_for_url(url, source))
+-            .sorted_by(|a: &&mut ServoCookie, b: &&mut ServoCookie| {
+-                // The user agent SHOULD sort the cookie-list
+-                CookieStorage::cookie_comparator(a, b)
+-            })
+-            .map(|c| {
+-                // Update the last-access-time of each cookie in the cookie-list to the current date and time
+-                c.touch();
+-                c.cookie.clone()
+-            })
++        // Tern patch: first-party view (unpartitioned cookies and the URL's own partition).
++        let context = CookieContext::new(url, None);
++        self.cookies_data_for_url_in(url, source, context)
+     }
+ 
+     pub fn cookie_site_descriptors(&self) -> Vec<SiteDescriptor> {
+@@ -351,3 +473,4 @@
+     }
+     oldest_accessed
+ }
++
+--- a/servo-net/fetch/methods.rs
++++ b/servo-net/fetch/methods.rs
+@@ -115,9 +115,16 @@
+ #[derive(Default)]
+ pub struct CancellationListener {
+     cancelled: AtomicBool,
++    /// Tern patch: the response body is being streamed to the embedder as a download, so the
++    /// HTTP loader must not also accumulate it in memory.
++    tern_streaming: AtomicBool,
+ }
+ 
+ impl CancellationListener {
++    pub(crate) fn tern_streaming(&self) -> bool {
++        self.tern_streaming.load(Ordering::Relaxed)
++    }
++
+     pub(crate) fn cancelled(&self) -> bool {
+         self.cancelled.load(Ordering::Relaxed)
+     }
+@@ -867,6 +874,10 @@
+         target.process_request_body(request);
+     }
+ 
++    // Tern patch: a navigation response that is a download keeps its fetch and streams its
++    // body to the embedder (see `embedder_traits::tern_download_streams`).
++    let tern_stream = tern_divert_download(request, &mut response, context);
++
+     // Step 22.
+     target.process_response(request, &response);
+     // Send Response to Devtools
+@@ -874,7 +885,9 @@
+     send_security_info_to_devtools(request, context, &response);
+ 
+     // Step 23.
+-    if !response_loaded {
++    if let Some(sender) = tern_stream {
++        tern_stream_download(&mut response, sender, done_chan, context, response_loaded).await;
++    } else if !response_loaded {
+         wait_for_response(request, &mut response, target, done_chan, context).await;
+     }
+ 
+@@ -894,6 +907,163 @@
+     // Steps 25-27.
+     // TODO: remove this line when only asynchronous fetches are used
+     response
++}
++
++/// Tern patch: if `response` answers a navigation and should be saved rather than displayed
++/// (<https://html.spec.whatwg.org/multipage/#process-a-navigate-response>, "handle as a
++/// download": `Content-Disposition: attachment`, or a declared type Servo cannot display),
++/// register a body stream for the embedder and mark the response for the script thread.
++fn tern_divert_download(
++    request: &Request,
++    response: &mut Response,
++    context: &FetchContext,
++) -> Option<crossbeam_channel::Sender<embedder_traits::tern_download_streams::Chunk>> {
++    use embedder_traits::tern_download_streams::{self as streams, MARKER_HEADER};
++    use net_traits::mime_classifier::{MediaType, MimeClassifier};
++
++    if request.mode != RequestMode::Navigate {
++        return None;
++    }
++    // The marker is ours alone: never let a server set it.
++    response.headers.remove(MARKER_HEADER);
++    if let Some(internal) = response.internal_response.as_mut() {
++        internal.headers.remove(MARKER_HEADER);
++    }
++    if response.is_network_error() || matches!(request.method, Method::HEAD | Method::CONNECT) {
++        return None;
++    }
++    let actual = response.actual_response();
++    if !actual.status.in_range(200..=299) || actual.status.in_range(204..=205) {
++        return None;
++    }
++    let headers = &actual.headers;
++    let attachment = headers
++        .get(header::CONTENT_DISPOSITION)
++        .and_then(|v| v.to_str().ok())
++        .and_then(|d| d.split(';').next())
++        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"));
++    // Responses without a `Content-Type` are left to sniffing.
++    let undisplayable = extract_mime_type_as_mime(headers).is_some_and(|m| {
++        matches!(MimeClassifier::get_media_type(&m), None | Some(MediaType::Font))
++    });
++    if !attachment && !undisplayable {
++        return None;
++    }
++    // The decoded size is only known when the body is not content-encoded.
++    let encoded = headers
++        .get(header::CONTENT_ENCODING)
++        .and_then(|v| v.to_str().ok())
++        .is_some_and(|v| !v.trim().eq_ignore_ascii_case("identity"));
++    let total = headers
++        .get(header::CONTENT_LENGTH)
++        .and_then(|v| v.to_str().ok())
++        .and_then(|v| v.trim().parse::<u64>().ok())
++        .filter(|_| !encoded);
++    let url = actual
++        .url()
++        .cloned()
++        .unwrap_or_else(|| request.current_url())
++        .into_url();
++    let token = request.id.0.to_string();
++    let Ok(marker) = HeaderValue::from_str(&token) else {
++        return None;
++    };
++
++    let (sender, receiver) = crossbeam_channel::bounded(streams::CHANNEL_CAPACITY);
++    streams::register(
++        token,
++        request.target_webview_id,
++        url,
++        request.method.to_string(),
++        total,
++        receiver,
++    );
++    context
++        .cancellation_listener
++        .tern_streaming
++        .store(true, Ordering::Relaxed);
++    // Whatever was buffered so far is also queued in the done channel; stop keeping a copy.
++    {
++        let mut body = response.actual_response().body.lock();
++        if matches!(*body, ResponseBody::Receiving(_)) {
++            *body = ResponseBody::Receiving(Vec::new());
++        }
++    }
++    response.headers.insert(MARKER_HEADER, marker.clone());
++    if let Some(internal) = response.internal_response.as_mut() {
++        internal.headers.insert(MARKER_HEADER, marker);
++    }
++    Some(sender)
++}
++
++/// Tern patch: send one chunk, waiting while the embedder's buffer is full. Returns `false`
++/// once the embedder has gone away (the download was cancelled).
++async fn tern_send_chunk(
++    sender: &crossbeam_channel::Sender<embedder_traits::tern_download_streams::Chunk>,
++    mut chunk: embedder_traits::tern_download_streams::Chunk,
++) -> bool {
++    loop {
++        match sender.try_send(chunk) {
++            Ok(()) => return true,
++            Err(crossbeam_channel::TrySendError::Full(back)) => {
++                chunk = back;
++                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
++            },
++            Err(crossbeam_channel::TrySendError::Disconnected(_)) => return false,
++        }
++    }
++}
++
++/// Tern patch: forward a diverted navigation response body to the embedder.
++async fn tern_stream_download(
++    response: &mut Response,
++    sender: crossbeam_channel::Sender<embedder_traits::tern_download_streams::Chunk>,
++    done_chan: &mut DoneChannel,
++    context: &FetchContext,
++    response_loaded: bool,
++) {
++    let mut completed = false;
++    match done_chan.as_mut() {
++        Some(ch) if !response_loaded => loop {
++            match ch.1.recv().await {
++                Some(Data::ContentLength(_)) => {},
++                Some(Data::Payload(bytes)) => {
++                    if !tern_send_chunk(&sender, Ok(bytes.to_vec())).await {
++                        context.cancellation_listener.cancel();
++                        break;
++                    }
++                },
++                Some(Data::Error(error)) => {
++                    let _ = tern_send_chunk(&sender, Err(format!("{error:?}"))).await;
++                    response.set_network_error(error);
++                    break;
++                },
++                Some(Data::Done) => {
++                    completed = tern_send_chunk(&sender, Ok(Vec::new())).await;
++                    break;
++                },
++                Some(Data::Cancelled) | None => break,
++            }
++        },
++        _ => {
++            // The body was obtained synchronously (data:, file:, blob:...) or already loaded.
++            let body = match &*response.actual_response().body.lock() {
++                ResponseBody::Done(vec) => vec.clone(),
++                _ => Vec::new(),
++            };
++            completed = (body.is_empty() || tern_send_chunk(&sender, Ok(body)).await) &&
++                tern_send_chunk(&sender, Ok(Vec::new())).await;
++        },
++    }
++    if !completed {
++        debug!("Tern download stream ended early");
++    }
++    // The body was not kept, so the HTTP cache must never serve this entry.
++    response.aborted.store(true, Ordering::Release);
++    response
++        .actual_response()
++        .aborted
++        .store(true, Ordering::Release);
+ }
+ 
+ async fn wait_for_response(
+--- a/servo-net/filemanager_thread.rs
++++ b/servo-net/filemanager_thread.rs
+@@ -33,6 +33,7 @@
+ use tokio::sync::mpsc::UnboundedSender as TokioSender;
+ use tokio::task::yield_now;
+ use uuid::Uuid;
++use walkdir::WalkDir;
+ 
+ use crate::async_runtime::spawn_task;
+ use crate::embedder::NetToEmbedderMsg;
+@@ -577,18 +578,15 @@
+             },
+         };
+ 
++        // Backport of servo#49935: a selected directory expands into its files.
++        let mut files = Vec::with_capacity(paths.len());
+         let mut failed = false;
+-        let files: Vec<_> = paths
+-            .into_iter()
+-            .filter_map(|path| match self.create_entry(&path, origin.clone()) {
+-                Ok(entry) => Some(entry),
+-                Err(error) => {
+-                    failed = true;
+-                    warn!("Failed to create entry for selected file: {error:?}");
+-                    None
+-                },
+-            })
+-            .collect();
++        for path in paths {
++            if let Err(error) = self.create_entries(&path, origin.clone(), &mut files) {
++                failed = true;
++                warn!("Failed to create entries for selected path: {error:?}");
++            }
++        }
+ 
+         // From <https://w3c.github.io/webdriver/#dfn-element-send-keys>:
+         //
+@@ -606,10 +604,41 @@
+         EmbedderControlResponse::FilePicker(Some(files))
+     }
+ 
++    /// Appends the entries for `path`, expanding a directory into its files.
++    ///
++    /// <https://wicg.github.io/entries-api/#html-forms>
++    fn create_entries(
++        &self,
++        path: &Path,
++        origin: ImmutableOrigin,
++        files: &mut Vec<SelectedFile>,
++    ) -> Result<(), FileManagerThreadError> {
++        if !path.is_dir() {
++            files.push(self.create_entry(path, origin, None)?);
++            return Ok(());
++        }
++        let root_name = path
++            .file_name()
++            .ok_or(FileManagerThreadError::FileSystemError(
++                "Invalid filepath".to_string(),
++            ))?;
++        let entries = walk_directory(path);
++        files.reserve(entries.len());
++        for (path, relative_path) in entries {
++            // A relative path starts from, and includes, the selected directory.
++            let relative_path = Path::new(root_name).join(relative_path);
++            // Paths in the entries API always use "/" as separator.
++            let relative_path = relative_path.to_string_lossy().replace('\\', "/");
++            files.push(self.create_entry(&path, origin.clone(), Some(relative_path))?);
++        }
++        Ok(())
++    }
++
+     fn create_entry(
+         &self,
+         file_path: &Path,
+         origin: ImmutableOrigin,
++        relative_path: Option<String>,
+     ) -> Result<SelectedFile, FileManagerThreadError> {
+         use net_traits::filemanager_thread::FileManagerThreadError::FileSystemError;
+ 
+@@ -656,6 +685,7 @@
+             modified,
+             size: file_size,
+             type_string,
++            relative_path,
+         })
+     }
+ 
+@@ -924,4 +954,27 @@
+         headers.typed_insert(content_range);
+     }
+     headers.typed_insert(ContentType::from(mime));
++}
++
++/// Returns `(absolute path, path relative to root)` for each regular file under `root`.
++/// Symbolic links are not followed. (Backport of servo#49935.)
++fn walk_directory(root: &Path) -> Vec<(PathBuf, PathBuf)> {
++    let mut files = Vec::new();
++    for entry in WalkDir::new(root) {
++        let entry = match entry {
++            Ok(entry) => entry,
++            Err(error) => {
++                warn!("Skipping an unreadable entry while walking a directory: {error}");
++                continue;
++            },
++        };
++        if entry.file_type().is_file() {
++            let relative_path = entry
++                .path()
++                .strip_prefix(root)
++                .expect("walked entries are under root");
++            files.push((entry.path().to_path_buf(), relative_path.to_path_buf()));
++        }
++    }
++    files
+ }
+--- a/servo-net/http_loader.rs
++++ b/servo-net/http_loader.rs
+@@ -129,6 +129,8 @@
+     pub client: ServoClient,
+     pub override_manager: CertificateErrorOverrideManager,
+     pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
++    /// Tern: service worker routing (public state only; private windows have none).
++    pub service_workers: Option<std::sync::Arc<crate::service_worker::ServiceWorkerDispatcher>>,
+ }
+ 
+ impl HttpState {
+@@ -355,26 +357,87 @@
+     }
+ }
+ 
++/// Tern patch: the cookie context of a request: top-level navigations are first-party;
++/// everything else is judged against the top-level site of its client (document or worker),
++/// which nested browsing contexts' navigations get from the constellation.
++pub(crate) fn cookie_context_for(request: &Request, url: &ServoUrl) -> crate::cookie_storage::CookieContext {
++    let top_site = if request.destination == Destination::Document {
++        None
++    } else {
++        request.client.as_ref().and_then(|client| client.network_partition_key.clone())
++    };
++    crate::cookie_storage::CookieContext::new(url, top_site.as_ref())
++}
++
++/// Tern patch: SameSite for top-level navigations started by another site (a link, a form or
++/// script on that site). Cross-site subresources and frames get no unpartitioned cookies at
++/// all (third-party cookie blocking), so this covers the remaining case: `SameSite=Strict`
++/// cookies are not sent, and `SameSite=Lax` ones only for safe methods (GET, HEAD). Cookies
++/// without a SameSite attribute are sent (as in Firefox and Safari).
++#[derive(Clone, Copy, PartialEq)]
++pub(crate) enum TernCrossSiteNavigation {
++    No,
++    Safe,
++    Unsafe,
++}
++
++pub(crate) fn tern_cross_site_navigation(request: &Request, url: &ServoUrl) -> TernCrossSiteNavigation {
++    if request.destination != Destination::Document {
++        return TernCrossSiteNavigation::No;
++    }
++    let Origin::Origin(initiator) = &request.origin else {
++        // Browser-initiated (address bar, bookmarks): same-site for SameSite purposes.
++        return TernCrossSiteNavigation::No;
++    };
++    if !initiator.is_tuple() || is_same_site(initiator, &url.origin()) {
++        return TernCrossSiteNavigation::No;
++    }
++    if matches!(request.method, Method::GET | Method::HEAD) {
++        TernCrossSiteNavigation::Safe
++    } else {
++        TernCrossSiteNavigation::Unsafe
++    }
++}
++
+ fn set_request_cookies(
+     url: &ServoUrl,
+     headers: &mut HeaderMap,
+     cookie_jar: &RwLock<CookieStorage>,
++    context: &crate::cookie_storage::CookieContext,
++    cross_site_navigation: TernCrossSiteNavigation,
+ ) {
++    use cookie::SameSite;
+     let mut cookie_jar = cookie_jar.write();
+     cookie_jar.remove_expired_cookies_for_url(url);
+-    if let Some(cookie_list) = cookie_jar.cookies_for_url(url, CookieSource::HTTP) &&
++    let cookie_list = cookie_jar
++        .cookies_data_for_url_in(url, CookieSource::HTTP, context.clone())
++        .filter(|cookie| match (cookie.same_site(), cross_site_navigation) {
++            (_, TernCrossSiteNavigation::No) => true,
++            (Some(SameSite::Strict), _) => false,
++            (Some(SameSite::Lax), TernCrossSiteNavigation::Unsafe) => false,
++            _ => true,
++        })
++        .map(|cookie| format!("{}={}", cookie.name(), cookie.value()))
++        .collect::<Vec<_>>()
++        .join("; ");
++    if !cookie_list.is_empty() &&
+         let Ok(cookie_list_header_value) = HeaderValue::from_bytes(cookie_list.as_bytes())
+     {
+         headers.insert(header::COOKIE, cookie_list_header_value);
+     }
+ }
+ 
+-fn set_cookie_for_url(cookie_jar: &RwLock<CookieStorage>, request: &ServoUrl, cookie_val: &str) {
++fn set_cookie_for_url(
++    cookie_jar: &RwLock<CookieStorage>,
++    request: &ServoUrl,
++    cookie_val: &str,
++    context: &crate::cookie_storage::CookieContext,
++) {
+     let mut cookie_jar = cookie_jar.write();
+     let source = CookieSource::HTTP;
+ 
+     if let Some(cookie) = ServoCookie::from_cookie_string(cookie_val, request, source) {
+-        cookie_jar.push(cookie, request, source);
++        cookie_jar.push_in(cookie, request, source, context);
+     }
+ }
+ 
+@@ -382,6 +445,7 @@
+     url: &ServoUrl,
+     headers: &HeaderMap,
+     cookie_jar: &RwLock<CookieStorage>,
++    context: &crate::cookie_storage::CookieContext,
+ ) {
+     for cookie in headers.get_all(header::SET_COOKIE) {
+         let cookie_bytes = cookie.as_bytes();
+@@ -389,7 +453,7 @@
+             continue;
+         }
+         if let Ok(cookie_str) = std::str::from_utf8(cookie_bytes) {
+-            set_cookie_for_url(cookie_jar, url, cookie_str);
++            set_cookie_for_url(cookie_jar, url, cookie_str, context);
+         }
+     }
+ }
+@@ -675,9 +739,39 @@
+         .timing_info
+         .set_attribute(ResourceAttribute::RequestStart);
+ 
+-    let client_future = client
+-        .request(request)
+-        .and_then(move |res| {
++    // Tern patch: retry an idempotent request without a body (GET, HEAD, OPTIONS) when its
++    // connection fails before any response arrives (refused or reset), as browsers do. Servers
++    // with a small accept backlog reset connections when a page starts hundreds of loads at
++    // once (WPT `encoding/unsupported-labels`: ~24 of 158 iframes became network-error
++    // documents with `client error (SendRequest)`).
++    let retry_parts = {
++        use hyper::body::Body as _;
++        let idempotent = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
++        (idempotent && request.body().is_end_stream())
++            .then(|| (request.method().clone(), request.uri().clone(), request.headers().clone()))
++    };
++    let retry_client = client.clone();
++    let client_future = async move {
++        let mut result = retry_client.request(request).await;
++        if let Some((method, uri, headers)) = retry_parts {
++            for attempt in 1..=3u64 {
++                match &result {
++                    Err(error) if tern_is_retryable_connection_error(error) => {},
++                    _ => break,
++                }
++                tokio::time::sleep(std::time::Duration::from_millis(50 * attempt * attempt)).await;
++                let mut retry = HyperRequest::builder()
++                    .method(method.clone())
++                    .uri(uri.clone())
++                    .body(http_body_util::Empty::new().map_err(|_| unreachable!()).boxed())
++                    .expect("request parts were valid");
++                *retry.headers_mut() = headers.clone();
++                result = retry_client.request(retry).await;
++            }
++        }
++        result
++    }
++    .and_then(move |res| {
+             // TODO(#21271) response_start: immediately after receiving first byte of response
+             #[cfg(feature = "devtools")]
+             let msg = if let Some(request_id) = request_id {
+@@ -747,6 +841,35 @@
+     }
+ }
+ 
++/// Tern patch: a connection failure before any response (refused, reset, closed early), after
++/// which an idempotent request can be sent again.
++fn tern_is_retryable_connection_error(error: &hyper_util::client::legacy::Error) -> bool {
++    if error.is_connect() {
++        return true;
++    }
++    let mut source = std::error::Error::source(error);
++    while let Some(err) = source {
++        if let Some(hyper_error) = err.downcast_ref::<hyper::Error>() {
++            if hyper_error.is_incomplete_message() || hyper_error.is_canceled() || hyper_error.is_closed() {
++                return true;
++            }
++        }
++        if let Some(io) = err.downcast_ref::<std::io::Error>() {
++            if matches!(
++                io.kind(),
++                std::io::ErrorKind::ConnectionReset |
++                    std::io::ErrorKind::ConnectionAborted |
++                    std::io::ErrorKind::BrokenPipe |
++                    std::io::ErrorKind::ConnectionRefused
++            ) {
++                return true;
++            }
++        }
++        source = err.source();
++    }
++    false
++}
++
+ /// Setup the callback mechanism to forward chunks from the request received to the `chunk_requester`.
+ fn obtain_response_setup_router_callback(
+     devtools_bytes: Option<StdArc<Mutex<Vec<u8>>>>,
+@@ -896,10 +1019,17 @@
+     // Step 2. Let response and internalResponse be null.
+     let mut response: Option<Response> = None;
+ 
++    // Tern: the service worker controlling the client a navigation creates.
++    let mut service_worker_controller = None;
++
+     // Step 3. If request’s service-workers mode is "all", then
+     if request.service_workers_mode == ServiceWorkersMode::All {
+-        // TODO: Substep 1
+-        // Set response to the result of invoking handle fetch for request.
++        // Substep 1. Set response to the result of invoking handle fetch for request.
++        if let Some(service_workers) = context.state.service_workers.clone() {
++            let handled = service_workers.handle_fetch(request).await;
++            service_worker_controller = handled.controller;
++            response = handled.response;
++        }
+ 
+         // Substep 2
+         if let Some(ref res) = response {
+@@ -978,6 +1108,20 @@
+ 
+         // Step 4.4. If request’s response tainting is "cors" and a CORS check for request
+         // and response returns failure, then return a network error.
++        //
++        // Tern patch: a network error (connection/TLS/DNS failure) is returned as-is. Running
++        // the CORS check on it reported every connection failure as "CORS check failed",
++        // which hid the real cause (both reject with a TypeError, so pages see no difference).
++        if fetch_result.is_network_error() {
++            if std::env::var_os("TERN_NET_DEBUG").is_some() {
++                eprintln!(
++                    "tern-net: network error url={} error={:?}",
++                    fetch_params.request.current_url(),
++                    fetch_result.get_network_error()
++                );
++            }
++            return fetch_result;
++        }
+         if cors_flag && cors_check(&fetch_params.request, &fetch_result).is_err() {
+             return Response::network_error(NetworkError::CorsGeneral);
+         }
+@@ -1082,6 +1226,15 @@
+ 
+     response.resource_timing = fetch_params.timing_info.clone();
+ 
++    if service_worker_controller.is_some() {
++        if let Some(internal) = response.internal_response.as_mut() {
++            internal
++                .service_worker_controller
++                .clone_from(&service_worker_controller);
++        }
++        response.service_worker_controller = service_worker_controller;
++    }
++
+     // Step 7. Return response
+     response
+ }
+@@ -1556,10 +1709,14 @@
+         // Substep 1
+         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
+         // XXXManishearth http_loader has block_cookies: support content blocking here too
++        let cookie_context = cookie_context_for(&http_request, &current_url);
++        let cross_site_navigation = tern_cross_site_navigation(&http_request, &current_url);
+         set_request_cookies(
+             &current_url,
+             &mut http_request.headers,
+             &context.state.cookie_jar,
++            &cookie_context,
++            cross_site_navigation,
+         );
+         // Substep 2
+         if !http_request.headers.contains_key(header::AUTHORIZATION) {
+@@ -2405,7 +2562,10 @@
+                     )));
+                 }
+                 if let ResponseBody::Receiving(ref mut body) = *response_body_accumulator.lock() {
+-                    body.extend_from_slice(&chunk);
++                    // Tern patch: a body streamed to a download is not also kept in memory.
++                    if !cancellation_listener.tern_streaming() {
++                        body.extend_from_slice(&chunk);
++                    }
+                     let _ = done_sender.send(Data::Payload(chunk));
+                 }
+                 future::ready(Ok(response_body_accumulator))
+@@ -2417,6 +2577,14 @@
+                     ResponseBody::Receiving(ref mut body) => std::mem::take(body),
+                     _ => vec![],
+                 };
++                if std::env::var_os("TERN_NET_DEBUG").is_some() {
++                    eprintln!(
++                        "tern-net: body done {}{} bytes={}",
++                        url1.host_str().unwrap_or(""),
++                        url1.path().chars().take(40).collect::<String>(),
++                        completed_body.len()
++                    );
++                }
+                 // This allocation may be retained by the http-cache.
+                 completed_body.shrink_to_fit();
+                 // If devtools is disabled avoid cloning, since the result would
+@@ -2447,6 +2615,15 @@
+                     *body = ResponseBody::Done(vec![]);
+                 }
+                 debug!("finished response for {:?}", url2);
++                if std::env::var_os("TERN_NET_DEBUG").is_some() {
++                    eprintln!(
++                        "tern-net: body error {}{} kind={:?} {}",
++                        url2.host_str().unwrap_or(""),
++                        url2.path().chars().take(40).collect::<String>(),
++                        error.kind(),
++                        error
++                    );
++                }
+                 let mut body = response_body2.lock();
+                 let completed_body = match *body {
+                     ResponseBody::Receiving(ref mut body) => std::mem::take(body),
+@@ -2476,7 +2653,8 @@
+     // TODO this step isn't possible yet
+     // Step 15
+     if credentials_flag {
+-        set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
++        let cookie_context = cookie_context_for(request, &url);
++        set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar, &cookie_context);
+     }
+     context
+         .state
+@@ -2498,6 +2676,20 @@
+ 
+     // Ensure we don't override "responseEnd" on successful return of this function
+     response_end_timer.neuter();
++    // Tern: per-request diagnostics for compatibility work (TERN_NET_DEBUG=1). Host and the
++    // first path segment only: no query strings (they can carry tokens), no bodies.
++    if std::env::var_os("TERN_NET_DEBUG").is_some() {
++        let u = fetch_params.request.current_url();
++        let path: String = u.path().chars().take(40).collect();
++        eprintln!(
++            "tern-net: {} {}{} -> {:?} dest={:?}",
++            fetch_params.request.method,
++            u.host_str().unwrap_or(""),
++            path,
++            response.status.raw_code(),
++            fetch_params.request.destination,
++        );
++    }
+     response
+ }
+ 
+@@ -2706,11 +2898,41 @@
+     }
+ 
+     // Step 8 Return a network error.
++    if std::env::var_os("TERN_NET_DEBUG").is_some() {
++        eprintln!(
++            "tern-net: CORS preflight failed url={} preflight_status={:?} method={} unsafe_headers={:?} all_headers={:?}",
++            request.current_url(),
++            response.status.raw_code(),
++            request.method,
++            get_cors_unsafe_header_names(&request.headers),
++            request.headers.keys().map(|k| k.as_str()).collect::<Vec<_>>(),
++        );
++    }
+     Response::network_error(NetworkError::CorsGeneral)
+ }
+ 
+ /// [CORS check](https://fetch.spec.whatwg.org#concept-cors-check)
+ fn cors_check(request: &Request, response: &Response) -> Result<(), ()> {
++    let result = cors_check_inner(request, response);
++    // Tern: diagnostics for compatibility work (TERN_NET_DEBUG=1); never logs bodies.
++    if result.is_err() && std::env::var_os("TERN_NET_DEBUG").is_some() {
++        eprintln!(
++            "tern-net: CORS check failed url={} status={:?} request_origin={} acao={:?} acac={:?} credentials={:?} mode={:?} redirects={} headers={:?}",
++            request.current_url(),
++            response.status.raw_code(),
++            serialize_request_origin(request),
++            response.headers.get(ACCESS_CONTROL_ALLOW_ORIGIN),
++            response.headers.get("access-control-allow-credentials"),
++            request.credentials_mode,
++            request.mode,
++            request.redirect_count,
++            request.headers.keys().map(|k| k.as_str()).collect::<Vec<_>>(),
++        );
++    }
++    result
++}
++
++fn cors_check_inner(request: &Request, response: &Response) -> Result<(), ()> {
+     // Step 1. Let origin be the result of getting `Access-Control-Allow-Origin` from response’s header list.
+     let Some(origins) =
+         get_value_from_header_list(ACCESS_CONTROL_ALLOW_ORIGIN.as_str(), &response.headers)
+--- a/servo-net/image_cache.rs
++++ b/servo-net/image_cache.rs
+@@ -1230,6 +1230,44 @@
+         store.remove_loaded_image(url, origin, cors_setting);
+     }
+ 
++    fn tern_vector_image_ready(&self, url: &ServoUrl, origin: &ImmutableOrigin) -> bool {
++        let store = self.store.lock();
++        match store.completed_loads.get(&(url.clone(), origin.clone(), None)) {
++            Some(load) => match &load.image_response {
++                ImageResponse::Loaded(Image::Vector(image), _) => store
++                    .rasterized_vector_images
++                    .iter()
++                    .any(|((id, _), task)| *id == image.id && task.result.is_some()),
++                ImageResponse::MetadataLoaded(..) => false,
++                _ => true,
++            },
++            None => false,
++        }
++    }
++
++    fn tern_evict_vector_image(&self, url: &ServoUrl, origin: &ImmutableOrigin) {
++        let mut store = self.store.lock();
++        let id = match store.completed_loads.get(&(url.clone(), origin.clone(), None)) {
++            Some(load) => match &load.image_response {
++                ImageResponse::Loaded(Image::Vector(image), _) => Some(image.id),
++                _ => None,
++            },
++            None => None,
++        };
++        store.remove_loaded_image(url, origin, &None);
++        let Some(id) = id else { return };
++        store.vector_images.remove(&id);
++        let sizes: Vec<_> = store
++            .rasterized_vector_images
++            .keys()
++            .filter(|(image_id, _)| *image_id == id)
++            .map(|(_, size)| *size)
++            .collect();
++        for size in sizes {
++            store.remove_rasterized_vector_image(&id, &size);
++        }
++    }
++
+     fn evict_rasterized_image(&self, svg_id: &Uuid) {
+         let mut store = self.store.lock();
+         if let Some(mapped_image_id) = self.svg_id_image_id_map.lock().remove(svg_id) {
+--- a/servo-net/lib.rs
++++ b/servo-net/lib.rs
+@@ -8,6 +8,8 @@
+ pub mod connector;
+ pub mod cookie;
+ pub mod cookie_storage;
++/// Tern patch: certificate revocation from CRLs.
++pub mod tern_revocation;
+ mod decoder;
+ mod devtools;
+ mod disk_cache;
+@@ -22,6 +24,7 @@
+ pub mod protocols;
+ pub mod request_interceptor;
+ pub mod resource_thread;
++pub mod service_worker;
+ pub mod subresource_integrity;
+ #[cfg(feature = "test-util")]
+ pub mod test_util;
+--- a/servo-net/resource_thread.rs
++++ b/servo-net/resource_thread.rs
+@@ -24,7 +24,7 @@
+ use net_traits::response::{Response, ResponseInit};
+ use net_traits::{
+     AsyncRuntime, CookieAsyncResponse, CookieData, CookieSource, CoreResourceMsg,
+-    CoreResourceThread, CustomResponseMediator, DiscardFetch, FetchChannels, FetchTaskTarget,
++    CoreResourceThread, DiscardFetch, FetchChannels, FetchTaskTarget,
+     NetworkError, ResourceFetchTiming, ResourceThreads, ResourceTimingType, WebSocketDomAction,
+     WebSocketNetworkEvent,
+ };
+@@ -42,10 +42,10 @@
+ use serde::{Deserialize, Serialize};
+ use servo_base::generic_channel::{
+     self, CallbackSetter, GenericCallback, GenericReceiver, GenericReceiverSet,
+-    GenericSelectionResult, GenericSender,
++    GenericSelectionResult,
+ };
+ use servo_base::id::CookieStoreId;
+-use servo_url::{ImmutableOrigin, ServoUrl};
++use servo_url::ServoUrl;
+ use tokio::sync::Mutex as TokioMutex;
+ 
+ use crate::async_runtime::{init_async_runtime, spawn_task};
+@@ -67,6 +67,7 @@
+ use crate::http_cache::{HttpCache, HttpCacheAssignment};
+ use crate::http_loader::{HttpState, http_redirect_fetch};
+ use crate::protocols::ProtocolRegistry;
++use crate::service_worker::ServiceWorkerDispatcher;
+ use crate::request_interceptor::RequestInterceptor;
+ use crate::websocket_loader::create_handshake_request;
+ 
+@@ -94,6 +95,7 @@
+     certificate_path: Option<String>,
+     ignore_certificate_errors: bool,
+     protocols: Arc<ProtocolRegistry>,
++    service_workers: Option<Arc<ServiceWorkerDispatcher>>,
+ ) -> (ResourceThreads, ResourceThreads, Box<dyn AsyncRuntime>) {
+     // Initialize the async runtime, and get a handle to it for use in clean shutdown.
+     let async_runtime = init_async_runtime();
+@@ -115,6 +117,7 @@
+         ca_certificates,
+         ignore_certificate_errors,
+         protocols,
++        service_workers,
+     );
+     (
+         ResourceThreads::new(public_core),
+@@ -134,6 +137,7 @@
+     ca_certificates: CACertificates<'static>,
+     ignore_certificate_errors: bool,
+     protocols: Arc<ProtocolRegistry>,
++    service_workers: Option<Arc<ServiceWorkerDispatcher>>,
+ ) -> (CoreResourceThread, CoreResourceThread) {
+     let (public_setup_chan, public_setup_port) = generic_channel::channel().unwrap();
+     let (private_setup_chan, private_setup_port) = generic_channel::channel().unwrap();
+@@ -164,6 +168,7 @@
+                 ignore_certificate_errors,
+                 cancellation_listeners: Default::default(),
+                 cookie_listeners: Default::default(),
++                service_workers,
+             };
+ 
+             mem_profiler_chan.run_with_memory_reporting(
+@@ -194,6 +199,7 @@
+     ignore_certificate_errors: bool,
+     cancellation_listeners: FxHashMap<RequestId, Weak<CancellationListener>>,
+     cookie_listeners: FxHashMap<CookieStoreId, GenericCallback<CookieAsyncResponse>>,
++    service_workers: Option<Arc<ServiceWorkerDispatcher>>,
+ }
+ 
+ /// This returns a tuple HttpState and a private HttpState.
+@@ -202,6 +208,7 @@
+     ca_certificates: CACertificates<'static>,
+     ignore_certificate_errors: bool,
+     embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
++    service_workers: Option<Arc<ServiceWorkerDispatcher>>,
+ ) -> (Arc<HttpState>, Arc<HttpState>) {
+     let mut hsts_list = HstsList::default();
+     let mut auth_cache = AuthCache::default();
+@@ -227,6 +234,7 @@
+         )),
+         override_manager,
+         embedder_proxy: embedder_proxy.clone(),
++        service_workers,
+     };
+ 
+     let override_manager = CertificateErrorOverrideManager::new();
+@@ -244,6 +252,7 @@
+         )),
+         override_manager,
+         embedder_proxy,
++        service_workers: None,
+     };
+ 
+     (Arc::new(http_state), Arc::new(private_http_state))
+@@ -266,6 +275,7 @@
+             self.ca_certificates.clone(),
+             self.ignore_certificate_errors,
+             embedder_proxy,
++            self.service_workers.clone(),
+         );
+ 
+         let mut rx_set = GenericReceiverSet::new();
+@@ -512,16 +522,21 @@
+                     let _ = sender.send(());
+                 }
+             },
+-            CoreResourceMsg::SetCookiesForUrl(request, cookies, source) => {
++            CoreResourceMsg::SetCookiesForUrl(request, cookies, source, top_site) => {
++                // Tern patch: `document.cookie` in the setting document's cookie context.
++                let context = crate::cookie_storage::CookieContext::new(&request, top_site.as_ref());
+                 for cookie in cookies {
+-                    self.resource_manager.set_cookie_for_url(
+-                        &request,
+-                        cookie.into_inner(),
+-                        source,
+-                        http_state,
+-                    );
++                    if let Some(cookie) = ServoCookie::new_wrapped(cookie.into_inner(), &request, source) {
++                        http_state.cookie_jar.write().push_in(cookie, &request, source, &context);
++                    }
+                 }
+             },
++            CoreResourceMsg::TernSetThirdPartyCookiePolicy(block, allowed_on) => {
++                http_state.cookie_jar.write().set_third_party_policy(crate::cookie_storage::ThirdPartyPolicy {
++                    block,
++                    allowed_on: allowed_on.into_iter().collect(),
++                });
++            },
+             CoreResourceMsg::SetCookieForUrlAsync(cookie_store_id, url, cookie, source) => {
+                 self.resource_manager.set_cookie_for_url(
+                     &url,
+@@ -531,10 +546,11 @@
+                 );
+                 self.send_cookie_response(cookie_store_id, CookieData::Set(Ok(())));
+             },
+-            CoreResourceMsg::GetCookieStringForUrl(url, consumer, source) => {
++            CoreResourceMsg::GetCookieStringForUrl(url, consumer, source, top_site) => {
+                 let mut cookie_jar = http_state.cookie_jar.write();
+                 cookie_jar.remove_expired_cookies_for_url(&url);
+-                consumer.send_or_ignore(cookie_jar.cookies_for_url(&url, source));
++                let context = crate::cookie_storage::CookieContext::new(&url, top_site.as_ref());
++                consumer.send_or_ignore(cookie_jar.cookies_for_url_in(&url, source, &context));
+             },
+             CoreResourceMsg::GetCookiesForUrl(url, consumer, source) => {
+                 let mut cookie_jar = http_state.cookie_jar.write();
+@@ -613,10 +629,10 @@
+             CoreResourceMsg::RemoveCookieListener(cookie_store_id) => {
+                 self.cookie_listeners.remove(&cookie_store_id);
+             },
+-            CoreResourceMsg::NetworkMediator(mediator_chan, origin) => {
+-                self.resource_manager
+-                    .sw_managers
+-                    .insert(origin, mediator_chan);
++            CoreResourceMsg::NetworkMediator(..) => {
++                // Tern: service worker routing is registered by the constellation through
++                // `ServiceWorkerNetControl`; this message can be sent by any content process.
++                warn!("Ignoring CoreResourceMsg::NetworkMediator");
+             },
+             CoreResourceMsg::ListCookies(sender) => {
+                 let mut cookie_jar = http_state.cookie_jar.write();
+@@ -714,7 +730,6 @@
+ 
+ pub struct CoreResourceManager {
+     devtools_sender: Option<crossbeam_channel::Sender<DevtoolsMessage>>,
+-    sw_managers: HashMap<ImmutableOrigin, GenericSender<CustomResponseMediator>>,
+     filemanager: FileManager,
+     request_interceptor: RequestInterceptor,
+     ca_certificates: CACertificates<'static>,
+@@ -735,7 +750,6 @@
+     ) -> CoreResourceManager {
+         CoreResourceManager {
+             devtools_sender,
+-            sw_managers: Default::default(),
+             filemanager: FileManager::new(embedder_proxy.clone(), blob_token_communicator),
+             request_interceptor: RequestInterceptor::new(embedder_proxy),
+             ca_certificates,
+@@ -781,7 +795,8 @@
+     ) {
+         if let Some(cookie) = ServoCookie::new_wrapped(cookie, request, source) {
+             let mut cookie_jar = http_state.cookie_jar.write();
+-            cookie_jar.push(cookie, request, source)
++            let context = crate::cookie_storage::CookieContext::new(request, None);
++            cookie_jar.push_in(cookie, request, source, &context)
+         }
+     }
+ 
+--- a/servo-net/service_worker.rs
++++ b/servo-net/service_worker.rs
+@@ -0,0 +1,459 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! Tern: service worker state kept by the resource thread.
++//!
++//! - The registration store: registrations with an active worker, persisted in the profile at
++//!   `<config_dir>/serviceworker/registrations.postcard` (write-then-rename), so that service
++//!   workers keep working (and serve offline responses) after a restart.
++//! - The fetch handlers of running service worker managers (one per origin).
++//! - Which clients (pipelines) are controlled, so that their subresource requests are routed.
++//! - <https://w3c.github.io/ServiceWorker/#handle-fetch>: decides whether a request goes to a
++//!   service worker and turns the worker's answer into a [`Response`].
++//!
++//! Everything here is changed only through [`ServiceWorkerNetControl`], which only the
++//! constellation holds; it tags each service worker manager's messages with that manager's
++//! origin, so an origin can only change its own registrations.
++
++use std::collections::{HashMap, HashSet};
++use std::path::PathBuf;
++use std::sync::Arc;
++use std::time::Duration;
++
++use log::{debug, warn};
++use net_traits::request::{Destination, Referrer, Request, RequestMode};
++use net_traits::response::{Response, ResponseBody, ResponseType};
++use net_traits::service_worker::{
++    MAX_SERVICE_WORKER_RESPONSE_BYTES, ServiceWorkerControllerInfo, ServiceWorkerFetchDispatch,
++    ServiceWorkerFetchOutcome, ServiceWorkerFetchReply, ServiceWorkerFetchRequest,
++    ServiceWorkerManagerLauncher, ServiceWorkerNetControl, ServiceWorkerRegistrationRecord,
++    ServiceWorkerResponse, ServiceWorkerResponseType,
++};
++use net_traits::{NetworkError, ResourceFetchTiming};
++use parking_lot::Mutex;
++use servo_base::generic_channel::{GenericCallback, GenericSender};
++use servo_base::id::PipelineId;
++use servo_url::{ImmutableOrigin, ServoUrl};
++use tokio::sync::{Notify, oneshot};
++
++use net_traits::http_status::HttpStatus;
++
++/// How long a navigation waits for a stopped service worker manager to start.
++const MANAGER_START_TIMEOUT: Duration = Duration::from_secs(10);
++/// How long net waits for `respondWith()` to settle.
++const FETCH_EVENT_TIMEOUT: Duration = Duration::from_secs(120);
++/// Upper bound on the number of tracked controlled clients.
++const MAX_CONTROLLED_CLIENTS: usize = 10_000;
++const STORE_DIR: &str = "serviceworker";
++const STORE_FILE: &str = "registrations.postcard";
++const STORE_VERSION: u32 = 1;
++
++#[derive(Default)]
++struct State {
++    registrations: HashMap<ImmutableOrigin, Vec<ServiceWorkerRegistrationRecord>>,
++    managers: HashMap<ImmutableOrigin, GenericSender<ServiceWorkerFetchDispatch>>,
++    launching: HashSet<ImmutableOrigin>,
++    controlled: HashMap<PipelineId, ImmutableOrigin>,
++}
++
++#[derive(serde::Deserialize, serde::Serialize)]
++struct StoreFile {
++    version: u32,
++    registrations: Vec<ServiceWorkerRegistrationRecord>,
++}
++
++pub struct ServiceWorkerDispatcher {
++    store_dir: Option<PathBuf>,
++    state: Mutex<State>,
++    launcher: Mutex<Option<Arc<ServiceWorkerManagerLauncher>>>,
++    manager_ready: Notify,
++}
++
++/// The result of <https://w3c.github.io/ServiceWorker/#handle-fetch>.
++#[derive(Default)]
++pub(crate) struct HandledFetch {
++    /// A response from the service worker, or `None` to fetch from the network.
++    pub response: Option<Response>,
++    /// For navigations: the worker that controls the resulting client.
++    pub controller: Option<ServiceWorkerControllerInfo>,
++}
++
++impl ServiceWorkerDispatcher {
++    /// `config_dir` is the profile directory; without one registrations live in memory only.
++    pub fn new(config_dir: Option<PathBuf>) -> Self {
++        let store_dir = config_dir.map(|dir| dir.join(STORE_DIR));
++        let mut state = State::default();
++        if let Some(dir) = &store_dir {
++            for record in load_store(dir) {
++                let origin = record.scope.origin();
++                if record.is_valid_for(&origin) {
++                    state.registrations.entry(origin).or_default().push(record);
++                }
++            }
++        }
++        ServiceWorkerDispatcher {
++            store_dir,
++            state: Mutex::new(state),
++            launcher: Mutex::new(None),
++            manager_ready: Notify::new(),
++        }
++    }
++
++    fn persist(&self, state: &State) {
++        let Some(dir) = &self.store_dir else {
++            return;
++        };
++        let file = StoreFile {
++            version: STORE_VERSION,
++            registrations: state.registrations.values().flatten().cloned().collect(),
++        };
++        if let Err(error) = write_store(dir, &file) {
++            warn!("Failed to persist service worker registrations: {error}");
++        }
++    }
++
++    /// <https://w3c.github.io/ServiceWorker/#handle-fetch>
++    pub(crate) async fn handle_fetch(&self, request: &Request) -> HandledFetch {
++        if !servo_config::pref!(dom_serviceworker_enabled) {
++            return HandledFetch::default();
++        }
++        let url = request.current_url();
++        if !matches!(url.scheme(), "http" | "https") ||
++            matches!(request.mode, RequestMode::WebSocket { .. }) ||
++            request.destination == Destination::ServiceWorker ||
++            // Requests with a body are not handed to service workers yet (the body is a
++            // stream owned by the requesting script); they go to the network unchanged.
++            request.body.is_some()
++        {
++            return HandledFetch::default();
++        }
++
++        let is_navigation =
++            request.mode == RequestMode::Navigate && request.is_navigation_request();
++        let (origin, scope) = if is_navigation {
++            // Step 12 (non-subresource request): match a registration for the URL.
++            let origin = url.origin();
++            if !origin.is_potentially_trustworthy() {
++                return HandledFetch::default();
++            }
++            let state = self.state.lock();
++            let Some(scope) = state
++                .registrations
++                .get(&origin)
++                .and_then(|records| longest_matching_scope(records, &url))
++            else {
++                return HandledFetch::default();
++            };
++            (origin, Some(scope))
++        } else {
++            // Step 13 (subresource request): the client's active service worker.
++            let Some(origin) = request
++                .pipeline_id
++                .and_then(|pipeline| self.state.lock().controlled.get(&pipeline).cloned())
++            else {
++                return HandledFetch::default();
++            };
++            (origin, None)
++        };
++
++        let Some(manager) = self.manager_for(&origin, is_navigation).await else {
++            return HandledFetch::default();
++        };
++
++        let fetch_request = ServiceWorkerFetchRequest {
++            url: url.clone(),
++            method: request.method.clone(),
++            headers: request.headers.clone(),
++            mode: request.mode.clone(),
++            credentials_mode: request.credentials_mode,
++            cache_mode: request.cache_mode,
++            redirect_mode: request.redirect_mode,
++            destination: request.destination,
++            referrer: match &request.referrer {
++                Referrer::ReferrerUrl(url) | Referrer::Client(url) => Some(url.clone()),
++                Referrer::NoReferrer => None,
++            },
++            referrer_policy: request.referrer_policy,
++            integrity: request.integrity_metadata.clone(),
++            keep_alive: request.keep_alive,
++            is_reload: request.reload_navigation,
++            client_id: if is_navigation {
++                None
++            } else {
++                request.pipeline_id
++            },
++            resulting_client_id: if is_navigation {
++                request.pipeline_id
++            } else {
++                None
++            },
++        };
++
++        let (sender, receiver) = oneshot::channel();
++        let sender = Mutex::new(Some(sender));
++        let Ok(reply) = GenericCallback::new(move |reply| {
++            if let Some(sender) = sender.lock().take() {
++                let _ = sender.send(reply.ok());
++            }
++        }) else {
++            return HandledFetch::default();
++        };
++        let dispatch = ServiceWorkerFetchDispatch {
++            request: fetch_request,
++            scope,
++            reply,
++        };
++        if manager.send(dispatch).is_err() {
++            // The manager went away; it is started again by the next navigation.
++            self.manager_exited(&origin);
++            return HandledFetch::default();
++        }
++
++        let reply = match tokio::time::timeout(FETCH_EVENT_TIMEOUT, receiver).await {
++            Ok(Ok(Some(reply))) => reply,
++            _ => {
++                warn!("Service worker did not answer a fetch for {url}");
++                return HandledFetch::default();
++            },
++        };
++        let ServiceWorkerFetchReply {
++            outcome,
++            controller,
++        } = reply;
++
++        let controller = if is_navigation {
++            controller.filter(|info| {
++                // The worker may only claim the client for its own origin and a scope that
++                // contains the URL.
++                info.scope.origin() == origin && scope_matches(&info.scope, &url)
++            })
++        } else {
++            None
++        };
++        if let (Some(_), Some(pipeline)) = (&controller, request.pipeline_id) {
++            self.set_controlled(pipeline, origin.clone());
++        }
++
++        let response = match outcome {
++            ServiceWorkerFetchOutcome::Fallback => None,
++            ServiceWorkerFetchOutcome::NetworkError(message) => {
++                debug!("Service worker fetch for {url} failed: {message}");
++                Some(Response::network_error(NetworkError::ResourceLoadError(
++                    message,
++                )))
++            },
++            ServiceWorkerFetchOutcome::Response(response) => {
++                Some(response_from_service_worker(request, response))
++            },
++        };
++        HandledFetch {
++            response,
++            controller,
++        }
++    }
++
++    async fn manager_for(
++        &self,
++        origin: &ImmutableOrigin,
++        may_launch: bool,
++    ) -> Option<GenericSender<ServiceWorkerFetchDispatch>> {
++        let deadline = tokio::time::Instant::now() + MANAGER_START_TIMEOUT;
++        loop {
++            let notified = self.manager_ready.notified();
++            {
++                let mut state = self.state.lock();
++                if let Some(manager) = state.managers.get(origin) {
++                    return Some(manager.clone());
++                }
++                if !may_launch {
++                    return None;
++                }
++                if state.launching.insert(origin.clone()) {
++                    let launcher = self.launcher.lock().clone();
++                    drop(state);
++                    match launcher {
++                        Some(launcher) => launcher(origin.clone()),
++                        None => return None,
++                    }
++                }
++            }
++            if tokio::time::timeout_at(deadline, notified).await.is_err() {
++                warn!("Service worker manager for {origin:?} did not start in time");
++                self.state.lock().launching.remove(origin);
++                return None;
++            }
++        }
++    }
++}
++
++impl ServiceWorkerNetControl for ServiceWorkerDispatcher {
++    fn set_launcher(&self, launcher: ServiceWorkerManagerLauncher) {
++        *self.launcher.lock() = Some(Arc::new(launcher));
++    }
++
++    fn register_manager(
++        &self,
++        origin: ImmutableOrigin,
++        sender: GenericSender<ServiceWorkerFetchDispatch>,
++    ) {
++        {
++            let mut state = self.state.lock();
++            state.launching.remove(&origin);
++            state.managers.insert(origin, sender);
++        }
++        self.manager_ready.notify_waiters();
++    }
++
++    fn manager_exited(&self, origin: &ImmutableOrigin) {
++        let mut state = self.state.lock();
++        state.managers.remove(origin);
++        state.launching.remove(origin);
++        state.controlled.retain(|_, controller| controller != origin);
++    }
++
++    fn store_registration(&self, origin: ImmutableOrigin, record: ServiceWorkerRegistrationRecord) {
++        if !record.is_valid_for(&origin) {
++            warn!("Rejected an invalid service worker registration for {origin:?}");
++            return;
++        }
++        let mut state = self.state.lock();
++        let records = state.registrations.entry(origin).or_default();
++        records.retain(|existing| existing.scope != record.scope);
++        records.push(record);
++        self.persist(&state);
++    }
++
++    fn remove_registration(&self, origin: &ImmutableOrigin, scope: &ServoUrl) {
++        let mut state = self.state.lock();
++        let Some(records) = state.registrations.get_mut(origin) else {
++            return;
++        };
++        let before = records.len();
++        records.retain(|record| &record.scope != scope);
++        if records.len() == before {
++            return;
++        }
++        if records.is_empty() {
++            state.registrations.remove(origin);
++        }
++        self.persist(&state);
++    }
++
++    fn registrations(&self, origin: &ImmutableOrigin) -> Vec<ServiceWorkerRegistrationRecord> {
++        self.state
++            .lock()
++            .registrations
++            .get(origin)
++            .cloned()
++            .unwrap_or_default()
++    }
++
++    fn set_controlled(&self, client: PipelineId, origin: ImmutableOrigin) {
++        let mut state = self.state.lock();
++        if state.controlled.len() >= MAX_CONTROLLED_CLIENTS &&
++            !state.controlled.contains_key(&client)
++        {
++            warn!("Too many service worker clients; not tracking {client:?}");
++            return;
++        }
++        state.controlled.insert(client, origin);
++    }
++
++    fn client_closed(&self, client: PipelineId) {
++        self.state.lock().controlled.remove(&client);
++    }
++
++    fn clear_all(&self) {
++        let mut state = self.state.lock();
++        state.registrations.clear();
++        state.controlled.clear();
++        self.persist(&state);
++    }
++}
++
++/// <https://w3c.github.io/ServiceWorker/#scope-match-algorithm>, restricted to one origin.
++pub(crate) fn scope_matches(scope: &ServoUrl, url: &ServoUrl) -> bool {
++    let mut url = url.clone();
++    url.set_fragment(None);
++    scope.origin() == url.origin() && url.as_str().starts_with(scope.as_str())
++}
++
++fn longest_matching_scope(
++    records: &[ServiceWorkerRegistrationRecord],
++    url: &ServoUrl,
++) -> Option<ServoUrl> {
++    records
++        .iter()
++        .filter(|record| scope_matches(&record.scope, url))
++        .max_by_key(|record| record.scope.as_str().len())
++        .map(|record| record.scope.clone())
++}
++
++/// Builds the response net returns for a `respondWith()` answer.
++fn response_from_service_worker(request: &Request, sw_response: ServiceWorkerResponse) -> Response {
++    if sw_response.body.len() > MAX_SERVICE_WORKER_RESPONSE_BYTES {
++        return Response::network_error(NetworkError::ResourceLoadError(
++            "Service worker response too large".to_owned(),
++        ));
++    }
++    let url = sw_response
++        .url_list
++        .last()
++        .cloned()
++        .unwrap_or_else(|| request.current_url());
++    let mut response = Response::new(url, ResourceFetchTiming::new(request.timing_type()));
++    response.url_list = sw_response.url_list;
++    response.status = HttpStatus::new_raw(sw_response.status, sw_response.status_text);
++    response.headers = sw_response.headers;
++    *response.body.lock() = ResponseBody::Done(sw_response.body);
++    match sw_response.response_type {
++        // Filtered by main fetch according to the request's response tainting.
++        ServiceWorkerResponseType::Default | ServiceWorkerResponseType::Basic => response,
++        ServiceWorkerResponseType::Cors => response.to_filtered(ResponseType::Cors),
++        ServiceWorkerResponseType::Opaque => response.to_filtered(ResponseType::Opaque),
++        ServiceWorkerResponseType::OpaqueRedirect => {
++            response.to_filtered(ResponseType::OpaqueRedirect)
++        },
++    }
++}
++
++fn load_store(dir: &std::path::Path) -> Vec<ServiceWorkerRegistrationRecord> {
++    let Ok(bytes) = std::fs::read(dir.join(STORE_FILE)) else {
++        return Vec::new();
++    };
++    match postcard::from_bytes::<StoreFile>(&bytes) {
++        Ok(file) if file.version == STORE_VERSION => file.registrations,
++        Ok(_) => Vec::new(),
++        Err(error) => {
++            warn!("Ignoring unreadable service worker store: {error}");
++            Vec::new()
++        },
++    }
++}
++
++fn write_store(dir: &std::path::Path, file: &StoreFile) -> std::io::Result<()> {
++    std::fs::create_dir_all(dir)?;
++    let bytes = postcard::to_allocvec(file).map_err(std::io::Error::other)?;
++    let tmp = dir.join(format!("{STORE_FILE}.tmp"));
++    std::fs::write(&tmp, bytes)?;
++    std::fs::rename(tmp, dir.join(STORE_FILE))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn url(s: &str) -> ServoUrl {
++        ServoUrl::parse(s).unwrap()
++    }
++
++    #[test]
++    fn scope_matching() {
++        assert!(scope_matches(&url("https://a.test/app/"), &url("https://a.test/app/x#f")));
++        assert!(!scope_matches(&url("https://a.test/app/"), &url("https://a.test/apx")));
++        assert!(!scope_matches(&url("https://a.test/"), &url("https://b.test/")));
++        // A scope without a trailing slash is a string prefix.
++        assert!(scope_matches(&url("https://a.test/app"), &url("https://a.test/apple")));
++    }
++}
+--- a/servo-net/tern_revocation.rs
++++ b/servo-net/tern_revocation.rs
+@@ -0,0 +1,170 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! Tern patch: certificate revocation from CRLs.
++//!
++//! The macOS trust evaluation (via rustls-platform-verifier) uses stapled OCSP and Apple's own
++//! revocation data, but does not download CRLs, and since Let's Encrypt ended OCSP (2025) CRLs
++//! are the only revocation source for a large share of sites: revoked.badssl.com was accepted.
++//! After the platform verifier accepts a chain, this fetches the leaf certificate's CRL
++//! (its CRL distribution point; cached), and rustls/webpki checks it, including the CRL's
++//! signature by the issuer. Soft-fail: only a definite "revoked" fails the connection; no
++//! distribution point, an unreachable or invalid CRL, or an unknown status do not.
++//! `TERN_CRL_CHECK=0` disables it (diagnostics).
++
++use std::collections::HashMap;
++use std::io::{Read, Write};
++use std::net::{TcpStream, ToSocketAddrs};
++use std::sync::{Arc, LazyLock, Mutex};
++use std::time::{Duration, Instant};
++
++use rustls::client::WebPkiServerVerifier;
++use rustls::client::danger::ServerCertVerifier;
++use rustls_pki_types::{CertificateDer, CertificateRevocationListDer, ServerName, UnixTime};
++
++const FETCH_TIMEOUT: Duration = Duration::from_secs(3);
++const MAX_CRL_BYTES: usize = 16 * 1024 * 1024;
++const CACHE_OK: Duration = Duration::from_secs(6 * 3600);
++const CACHE_FAILED: Duration = Duration::from_secs(10 * 60);
++
++type Entry = Arc<Mutex<Option<(Instant, Option<Arc<Vec<u8>>>)>>>;
++
++static CACHE: LazyLock<Mutex<HashMap<String, Entry>>> = LazyLock::new(Default::default);
++
++static ROOTS: LazyLock<Arc<rustls::RootCertStore>> = LazyLock::new(|| {
++    Arc::new(rustls::RootCertStore::from_iter(
++        webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
++    ))
++});
++
++/// `Err(Revoked)` when the leaf's CRL lists it; `Ok` otherwise (including unknown status).
++pub(crate) fn check(
++    end_entity: &CertificateDer<'_>,
++    intermediates: &[CertificateDer<'_>],
++    server_name: &ServerName<'_>,
++    now: UnixTime,
++    provider: &Arc<rustls::crypto::CryptoProvider>,
++) -> Result<(), rustls::Error> {
++    if std::env::var("TERN_CRL_CHECK").is_ok_and(|v| v == "0") {
++        return Ok(());
++    }
++    let Some(url) = crl_distribution_point(end_entity) else {
++        return Ok(());
++    };
++    let Some(crl) = cached_crl(&url) else {
++        return Ok(());
++    };
++    let Ok(verifier) = WebPkiServerVerifier::builder_with_provider(ROOTS.clone(), provider.clone())
++        .with_crls([CertificateRevocationListDer::from(crl.as_slice().to_vec())])
++        .only_check_end_entity_revocation()
++        .allow_unknown_revocation_status()
++        .build()
++    else {
++        return Ok(());
++    };
++    match verifier.verify_server_cert(end_entity, intermediates, server_name, &[], now) {
++        Err(error @ rustls::Error::InvalidCertificate(rustls::CertificateError::Revoked)) => {
++            log::warn!("certificate for {server_name:?} is revoked (CRL {url})");
++            Err(error)
++        },
++        // Chains webpki cannot build (enterprise roots) or other differences from the
++        // platform verifier are not revocation answers.
++        _ => Ok(()),
++    }
++}
++
++fn cached_crl(url: &str) -> Option<Arc<Vec<u8>>> {
++    let entry = CACHE.lock().ok()?.entry(url.to_owned()).or_default().clone();
++    // One fetch per URL at a time; other URLs are not blocked.
++    let mut slot = entry.lock().ok()?;
++    if let Some((at, crl)) = &*slot {
++        let ttl = if crl.is_some() { CACHE_OK } else { CACHE_FAILED };
++        if at.elapsed() < ttl {
++            return crl.clone();
++        }
++    }
++    let crl = fetch(url).map(Arc::new);
++    *slot = Some((Instant::now(), crl.clone()));
++    crl
++}
++
++/// Plain HTTP GET (CRL distribution points are `http:` by design: CRLs are signed).
++fn fetch(url: &str) -> Option<Vec<u8>> {
++    let rest = url.strip_prefix("http://")?;
++    let (host_port, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((rest, "/".into()));
++    let (host, port) = match host_port.rsplit_once(':') {
++        Some((h, p)) => (h, p.parse().ok()?),
++        None => (host_port, 80u16),
++    };
++    let deadline = Instant::now() + FETCH_TIMEOUT;
++    let addr = (host, port).to_socket_addrs().ok()?.next()?;
++    let mut stream = TcpStream::connect_timeout(&addr, FETCH_TIMEOUT).ok()?;
++    stream.set_read_timeout(Some(FETCH_TIMEOUT)).ok()?;
++    stream.set_write_timeout(Some(FETCH_TIMEOUT)).ok()?;
++    write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Tern\r\nAccept: application/pkix-crl\r\nConnection: close\r\n\r\n").ok()?;
++    let mut response = Vec::new();
++    let mut buf = [0u8; 64 * 1024];
++    loop {
++        if Instant::now() > deadline || response.len() > MAX_CRL_BYTES {
++            return None;
++        }
++        match stream.read(&mut buf) {
++            Ok(0) => break,
++            Ok(n) => response.extend_from_slice(&buf[..n]),
++            Err(_) => return None,
++        }
++    }
++    let split = response.windows(4).position(|w| w == b"\r\n\r\n")?;
++    let head = std::str::from_utf8(&response[..split]).ok()?.to_ascii_lowercase();
++    if !head.starts_with("http/1.1 200") && !head.starts_with("http/1.0 200") {
++        return None;
++    }
++    let body = &response[split + 4..];
++    if head.contains("transfer-encoding: chunked") {
++        dechunk(body)
++    } else {
++        Some(body.to_vec())
++    }
++}
++
++fn dechunk(mut body: &[u8]) -> Option<Vec<u8>> {
++    let mut out = Vec::new();
++    loop {
++        let line_end = body.windows(2).position(|w| w == b"\r\n")?;
++        let size_text = std::str::from_utf8(&body[..line_end]).ok()?;
++        let size = usize::from_str_radix(size_text.split(';').next()?.trim(), 16).ok()?;
++        body = &body[line_end + 2..];
++        if size == 0 {
++            return Some(out);
++        }
++        out.extend_from_slice(body.get(..size)?);
++        body = body.get(size + 2..)?;
++    }
++}
++
++/// The first `http:` URI of the certificate's CRL distribution points extension
++/// (OID 2.5.29.31). A minimal scan of the DER: the extension's value is a sequence of
++/// DistributionPoints whose fullName GeneralNames hold `[6] IA5String` URIs.
++pub(crate) fn crl_distribution_point(cert: &[u8]) -> Option<String> {
++    const OID: [u8; 5] = [0x06, 0x03, 0x55, 0x1d, 0x1f];
++    let start = cert.windows(OID.len()).position(|w| w == OID)? + OID.len();
++    let region = &cert[start..cert.len().min(start + 512)];
++    let mut i = 0;
++    while i + 2 < region.len() {
++        if region[i] == 0x86 {
++            let len = region[i + 1] as usize;
++            if len < 0x80 {
++                if let Some(uri) = region.get(i + 2..i + 2 + len) {
++                    if let Ok(uri) = std::str::from_utf8(uri) {
++                        if uri.starts_with("http://") {
++                            return Some(uri.to_owned());
++                        }
++                    }
++                }
++            }
++        }
++        i += 1;
++    }
++    None
++}
+--- a/servo-net/tests/filemanager_thread.rs
++++ b/servo-net/tests/filemanager_thread.rs
+@@ -62,6 +62,7 @@
+             filter_patterns: vec![FilterPattern(".txt".to_string())],
+             allow_select_multiple: false,
+             accept_current_paths_for_testing: true,
++            select_directories: false,
+         };
+         filemanager.handle(FileManagerThreadMsg::SelectFiles(
+             control_id,
+--- a/servo-net/tests/main.rs
++++ b/servo-net/tests/main.rs
+@@ -123,6 +123,7 @@
+             override_manager.clone(),
+         )),
+         override_manager,
++        service_workers: None,
+         embedder_proxy: fc.unwrap_or_else(|| create_generic_embedder_proxy()),
+     }
+ }
+--- a/servo-net/websocket_loader.rs
++++ b/servo-net/websocket_loader.rs
+@@ -101,9 +101,12 @@
+         headers.insert("Sec-WebSocket-Protocol", HeaderValue::from_str(&protocols)?);
+     }
+ 
++    // Tern patch: a WebSocket from a cross-site context gets third-party cookie treatment.
++    let top_site = request.client.as_ref().and_then(|client| client.network_partition_key.clone());
++    let cookie_context = crate::cookie_storage::CookieContext::new(&request.url, top_site.as_ref());
+     let mut cookie_jar = http_state.cookie_jar.write();
+     cookie_jar.remove_expired_cookies_for_url(&request.url);
+-    if let Some(cookie_list) = cookie_jar.cookies_for_url(&request.url, CookieSource::HTTP) {
++    if let Some(cookie_list) = cookie_jar.cookies_for_url_in(&request.url, CookieSource::HTTP, &cookie_context) {
+         headers.insert("Cookie", HeaderValue::from_str(&cookie_list)?);
+     }
+ 
+@@ -125,6 +128,7 @@
+     response: &Response,
+     resource_url: &ServoUrl,
+     protocols: &[String],
++    cookie_context: &crate::cookie_storage::CookieContext,
+ ) -> Result<Option<String>, Error> {
+     trace!("processing websocket http response for {}", resource_url);
+     let mut protocol_in_use = None;
+@@ -149,7 +153,7 @@
+             let Some(cookie) =
+                 ServoCookie::from_cookie_string(s, resource_url, CookieSource::HTTP)
+         {
+-            jar.push(cookie, resource_url, CookieSource::HTTP);
++            jar.push_in(cookie, resource_url, CookieSource::HTTP, cookie_context);
+         }
+     }
+ 
+@@ -163,6 +167,7 @@
+ 
+ #[derive(Debug)]
+ enum DomMsg {
++    Abort,
+     Send(Message),
+     Close(Option<(u16, String)>),
+ }
+@@ -179,6 +184,10 @@
+         let dom_action = message.expect("Ws dom_action message to deserialize");
+         trace!("handling WS DOM action: {:?}", dom_action);
+         match dom_action {
++            WebSocketDomAction::Abort => {
++                initiated_close.store(true, Ordering::SeqCst);
++                let _ = sender.send(DomMsg::Abort);
++            },
+             WebSocketDomAction::SendMessage(MessageData::Text(data)) => {
+                 if let Err(e) = sender.send(DomMsg::Send(Message::Text(data.into()))) {
+                     warn!("Error sending websocket message: {:?}", e);
+@@ -222,6 +231,7 @@
+                     None => break,
+                 };
+                 match dom_msg {
++                    DomMsg::Abort => break,
+                     DomMsg::Send(m) => {
+                         if let Err(e) = stream.send(m).await {
+                             warn!("error sending websocket message: {:?}", e);
+@@ -313,7 +323,7 @@
+     trace!("starting WS connection to {}", client.url());
+ 
+     let initiated_close = Arc::new(AtomicBool::new(false));
+-    let dom_receiver = setup_dom_listener(dom_action_receiver, initiated_close.clone());
++    let mut dom_receiver = setup_dom_listener(dom_action_receiver, initiated_close.clone());
+ 
+     let url = client.url();
+     let host = replace_host(url.host_str().expect("URL has no host"));
+@@ -329,30 +339,44 @@
+         .port_or_known_default()
+         .ok_or_else(|| Error::Url(UrlError::UnableToConnect("Unknown port".into())))?;
+ 
+-    let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
+-    let socket = try_socket.map_err(Error::Io)?;
+-    let connector = TlsConnector::from(Arc::new(tls_config));
++    // Race the entire connection attempt (including DNS, TCP and TLS) against
++    // cancellation, so a stalled handshake cannot retain the DOM callback.
++    let connection = async {
++        let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
++        let socket = try_socket.map_err(Error::Io)?;
++        let connector = TlsConnector::from(Arc::new(tls_config));
+ 
+-    // TODO(pylbrecht): move request conversion to a separate function
+-    let mut original_url = client.original_url();
+-    if original_url.scheme() == "ws" && url.scheme() == "https" {
+-        original_url.as_mut_url().set_scheme("wss").unwrap();
+-    }
+-    let mut builder =
+-        ClientRequestBuilder::new(original_url.as_str().parse().expect("unable to parse URI"));
+-    for (key, value) in client.headers.iter() {
+-        builder = builder.with_header(
+-            key.as_str(),
+-            value
+-                .to_str()
+-                .expect("unable to convert header value to string"),
+-        );
+-    }
++        // TODO(pylbrecht): move request conversion to a separate function
++        let mut original_url = client.original_url();
++        if original_url.scheme() == "ws" && url.scheme() == "https" {
++            original_url.as_mut_url().set_scheme("wss").unwrap();
++        }
++        let mut builder =
++            ClientRequestBuilder::new(original_url.as_str().parse().expect("unable to parse URI"));
++        for (key, value) in client.headers.iter() {
++            builder = builder.with_header(
++                key.as_str(),
++                value
++                    .to_str()
++                    .expect("unable to convert header value to string"),
++            );
++        }
+ 
+-    let (stream, response) =
+-        client_async_tls_with_connector_and_config(builder, socket, Some(connector), None).await?;
++        client_async_tls_with_connector_and_config(builder, socket, Some(connector), None).await
++    };
++    let (stream, response) = select! {
++        biased;
++        // No messages can be sent while CONNECTING, so the first DOM action
++        // must be Abort or Close. Dropping `connection` releases the pending socket.
++        _ = dom_receiver.recv() => return Err(Error::ConnectionClosed),
++        result = connection => result?,
++    };
+ 
+-    let protocol_in_use = process_ws_response(&http_state, &response, &url, protocols)?;
++    let cookie_context = crate::cookie_storage::CookieContext::new(
++        &url,
++        client.client.as_ref().and_then(|c| c.network_partition_key.clone()).as_ref(),
++    );
++    let protocol_in_use = process_ws_response(&http_state, &response, &url, protocols, &cookie_context)?;
+ 
+     if !initiated_close.load(Ordering::SeqCst) {
+         if resource_event_sender

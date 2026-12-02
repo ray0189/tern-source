@@ -1,0 +1,34 @@
+# servo-script-traits 0.8.0 (crates.io) -> Tern
+--- a/servo-script-traits/lib.rs
++++ b/servo-script-traits/lib.rs
+@@ -166,6 +166,30 @@
+         state: ServiceWorkerState,
+         /// The pipeline.
+         pipeline_id: PipelineId,
++        /// Tern: the scope of the worker's registration.
++        scope_url: ServoUrl,
++        /// Tern: the worker's script.
++        script_url: ServoUrl,
++    },
++    /// Tern: a service worker now controls this pipeline's document (`clients.claim()`).
++    SetServiceWorkerController {
++        /// The pipeline.
++        pipeline_id: PipelineId,
++        /// The controlling worker.
++        controller: net_traits::service_worker::ServiceWorkerControllerInfo,
++    },
++    /// Tern: `Client.postMessage()` from a service worker to this pipeline's document.
++    MessageFromServiceWorker {
++        /// The pipeline.
++        pipeline_id: PipelineId,
++        /// The message.
++        message: Box<StructuredSerializedData>,
++        /// The sending worker.
++        source: ServiceWorkerId,
++        /// Its registration's scope.
++        scope_url: ServoUrl,
++        /// Its script.
++        script_url: ServoUrl,
+     },
+     /// Span a new `Pipeline` in this `ScriptThread` and start fetching the contents
+     /// according to the provided `LoadData`. This will ultimately create a `Window`

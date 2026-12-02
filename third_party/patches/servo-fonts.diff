@@ -1,0 +1,68 @@
+# servo-fonts 0.8.0 (crates.io) -> Tern
+--- a/servo-fonts/platform/macos/font.rs
++++ b/servo-fonts/platform/macos/font.rs
+@@ -426,17 +426,21 @@
+ 
+     /// Get the necessary [`FontInstanceFlags`]` for this font.
+     fn webrender_font_instance_flags(&self) -> FontInstanceFlags {
+-        let mut flags = {
+-            // TODO: Should this also validate these tables?
+-            if self.table_for_tag(COLR).is_some() ||
+-                self.table_for_tag(CBDT).is_some() ||
+-                self.table_for_tag(SBIX).is_some()
+-            {
+-                FontInstanceFlags::EMBEDDED_BITMAPS
+-            } else {
+-                FontInstanceFlags::empty()
+-            }
+-        };
++        // Tern patch: start from WebRender's macOS default, subpixel glyph positioning and
++        // font smoothing, as Safari and Chrome render text. Upstream started from no flags, so
++        // every glyph was snapped to a whole pixel (uneven letter and word spacing) and text was
++        // drawn without smoothing (thin). Upstream enabled SUBPIXEL_POSITION on Windows only
++        // (servo#33045).
++        let mut flags = FontInstanceFlags::default();
++        // TODO: Should this also validate these tables?
++        if self.table_for_tag(COLR).is_some() ||
++            self.table_for_tag(CBDT).is_some() ||
++            self.table_for_tag(SBIX).is_some()
++        {
++            // Color glyphs (emoji) are bitmaps: smoothing does not apply.
++            flags.remove(FontInstanceFlags::FONT_SMOOTHING);
++            flags |= FontInstanceFlags::EMBEDDED_BITMAPS;
++        }
+ 
+         if self.synthetic_bold {
+             flags |= FontInstanceFlags::SYNTHETIC_BOLD;
+--- a/servo-fonts/platform/macos/font_list.rs
++++ b/servo-fonts/platform/macos/font_list.rs
+@@ -237,7 +237,9 @@
+         GenericFontFamily::Monospace => "Menlo",
+         GenericFontFamily::Cursive => "Apple Chancery",
+         GenericFontFamily::Fantasy => "Papyrus",
+-        GenericFontFamily::SystemUi => "Helvetica",
++        // Tern patch: the macOS system font (San Francisco), as Safari and Chrome use for
++        // `system-ui`; upstream used Helvetica.
++        GenericFontFamily::SystemUi => ".AppleSystemUIFont",
+     }
+     .into()
+ }
+--- a/servo-fonts/system_font_service.rs
++++ b/servo-fonts/system_font_service.rs
+@@ -322,6 +322,16 @@
+         family: &SingleFontFamily,
+     ) -> LowercaseFontFamilyName {
+         let generic = match family {
++            // Tern patch: the WebKit/Blink names for the platform UI font, which sites list
++            // first in their system font stacks, resolve like `system-ui` on macOS (as in
++            // Safari and Chrome there) instead of falling through to the next family.
++            #[cfg(target_os = "macos")]
++            SingleFontFamily::FamilyName(family_name)
++                if (&*family_name.name).eq_ignore_ascii_case("-apple-system") ||
++                    (&*family_name.name).eq_ignore_ascii_case("BlinkMacSystemFont") =>
++            {
++                &GenericFontFamily::SystemUi
++            },
+             SingleFontFamily::FamilyName(family_name) => return family_name.name.clone().into(),
+             SingleFontFamily::Generic(generic) => generic,
+         };

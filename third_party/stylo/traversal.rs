@@ -383,7 +383,7 @@ pub fn recalc_style_at<E, D, F>(
 
         // If we're restyling this element to display:none, throw away all style
         // data in the subtree, notify the caller to early-return.
-        if data.styles.is_display_none() {
+        if data.styles.is_display_none() && !tern_in_svg(element) {
             debug!(
                 "{:?} style is display:none - clearing data from descendants.",
                 element
@@ -443,7 +443,8 @@ pub fn recalc_style_at<E, D, F>(
     let mut traverse_children =
         has_dirty_descendants_for_this_restyle || !propagated_hint.is_empty();
 
-    traverse_children = traverse_children && !data.styles.is_display_none();
+    traverse_children =
+        traverse_children && (!data.styles.is_display_none() || tern_in_svg(element));
 
     // Examine our children, and enqueue the appropriate ones for traversal.
     if traverse_children {
@@ -463,6 +464,16 @@ pub fn recalc_style_at<E, D, F>(
     }
 
     clear_state_after_traversing(element, data, flags);
+}
+
+/// Tern patch: whether this element is inside an (outer) `<svg>`. Servo hides those from layout
+/// (`svg > * { display: none }`; the SVG is painted as an image), but their computed styles are
+/// needed to make that image.
+fn tern_in_svg<E: TElement>(element: E) -> bool {
+    element.is_svg_element() &&
+        element
+            .parent_element()
+            .is_some_and(|parent| parent.is_svg_element())
 }
 
 fn clear_state_after_traversing<E>(element: E, data: &mut ElementData, flags: TraversalFlags)

@@ -76,6 +76,18 @@ pub fn bound_mask(node: usize, pseudo: u8) -> u8 {
 }
 
 /// Style: an element's (or pseudo element's) style changed with damage.
+pub(crate) static SVG_CHANGES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Style: an SVG element's computed style changed.
+pub fn note_svg_style_change(node: usize) {
+    SVG_CHANGES.lock().unwrap_or_else(|e| e.into_inner()).push(node);
+}
+
+/// Script, right after the reflow: the SVG elements whose style it changed.
+pub fn take_svg_changes() -> Vec<usize> {
+    std::mem::take(&mut *SVG_CHANGES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 pub fn note_style_change(node: usize, pseudo: Option<&PseudoElement>, old: &ComputedValues, new: &ComputedValues) {
     let compositor_only = pseudo_code(pseudo).is_some_and(|code| {
         let mask = bound_mask(node, code);

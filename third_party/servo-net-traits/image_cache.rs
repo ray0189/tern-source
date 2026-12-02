@@ -264,6 +264,13 @@ pub trait ImageCache: Sync + Send {
     /// Removes the rasterized image from the image_cache, identified by the id of the SVG
     fn evict_rasterized_image(&self, svg_id: &Uuid);
 
+    /// Tern patch: whether the vector image at `url` finished loading and has a rasterized
+    /// result (or failed), so an inline SVG may replace it without leaving a blank frame.
+    fn tern_vector_image_ready(&self, url: &ServoUrl, origin: &ImmutableOrigin) -> bool;
+
+    /// Tern patch: drop the vector image at `url` with everything rasterized from it.
+    fn tern_evict_vector_image(&self, url: &ServoUrl, origin: &ImmutableOrigin);
+
     /// Removes the completed image from the image_cache, identified by url, origin, and cors
     fn evict_completed_image(
         &self,

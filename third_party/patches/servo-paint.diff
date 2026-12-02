@@ -1,0 +1,98 @@
+# servo-paint 0.8.0 (crates.io) -> Tern
+--- a/servo-paint/paint.rs
++++ b/servo-paint/paint.rs
+@@ -502,6 +502,11 @@
+                     );
+                 }
+             },
++            PaintMessage::TernUpdateAnimatedProperties(webview_id, floats, transforms) => {
++                if let Some(mut painter) = self.maybe_painter_mut(webview_id.into()) {
++                    painter.tern_update_animated_properties(floats, transforms);
++                }
++            },
+             PaintMessage::GenerateFrame(painter_ids) => {
+                 for painter_id in painter_ids {
+                     if let Some(mut painter) = self.maybe_painter_mut(painter_id) {
+--- a/servo-paint/painter.rs
++++ b/servo-paint/painter.rs
+@@ -132,6 +132,12 @@
+     /// A [`WebContentAnimator`] used to manage web content-derived animations. Currently this only
+     /// manages blinking caret animations.
+     web_content_animator: WebContentAnimator,
++    /// Tern patch: current values of compositor-animated `opacity` (floats) and transform
++    /// bindings, by binding key.
++    tern_animated_properties: std::cell::RefCell<(
++        Vec<PropertyValue<f32>>,
++        Vec<PropertyValue<webrender_api::units::LayoutTransform>>,
++    )>,
+ 
+     /// A counter used to generate new property binding keys for [`WebView`]s.
+     property_binding_key_counter: Cell<u64>,
+@@ -293,6 +299,7 @@
+             last_mouse_move_position: None,
+             frame_delayer: Default::default(),
+             animation_image_cache: FxHashMap::default(),
++            tern_animated_properties: Default::default(),
+             web_content_animator: WebContentAnimator::new(
+                 paint.event_loop_waker.clone_box(),
+                 (*timer_refresh_driver).clone(),
+@@ -641,6 +648,34 @@
+     /// Adds a reset operation that resets all dynamic properties in this WebRender instance,
+     /// and then adds all available dynamic properties (with their current values) to the
+     /// transaction. This resets the state of all dynamic WebRender properties.
++    /// Tern patch: store new values of compositor-animated property bindings (keyed by
++    /// binding key; display lists still carry their own initial values) and hand all dynamic
++    /// properties to WebRender. The frame itself follows with `GenerateFrame`.
++    pub(crate) fn tern_update_animated_properties(
++        &mut self,
++        floats: Vec<PropertyValue<f32>>,
++        transforms: Vec<PropertyValue<webrender_api::units::LayoutTransform>>,
++    ) {
++        {
++            let mut animated = self.tern_animated_properties.borrow_mut();
++            fn upsert<T: Copy + PartialEq>(list: &mut Vec<PropertyValue<T>>, value: PropertyValue<T>) {
++                match list.iter_mut().find(|v| v.key == value.key) {
++                    Some(existing) => existing.value = value.value,
++                    None => list.push(value),
++                }
++            }
++            for value in floats {
++                upsert(&mut animated.0, value);
++            }
++            for value in transforms {
++                upsert(&mut animated.1, value);
++            }
++        }
++        let mut transaction = Transaction::new();
++        self.add_dynamic_properties_to_transaction(&mut transaction);
++        self.send_transaction(transaction);
++    }
++
+     fn add_dynamic_properties_to_transaction(&self, transaction: &mut Transaction) {
+         transaction.reset_dynamic_properties();
+         let colors = self.web_content_animator.values(&self.webview_renderers);
+@@ -657,9 +692,13 @@
+                 })
+             })
+             .collect();
++        let mut transforms = transforms;
++        let animated = self.tern_animated_properties.borrow();
++        transforms.extend(animated.1.iter().copied());
++        let floats = animated.0.clone();
+         transaction.append_dynamic_properties(DynamicProperties {
+             transforms,
+-            floats: Vec::new(),
++            floats,
+             colors,
+         });
+     }
+--- a/servo-paint/tracing.rs
++++ b/servo-paint/tracing.rs
+@@ -30,6 +30,7 @@
+     impl LogTarget for paint_api::PaintMessage {
+         fn log_target(&self) -> &'static str {
+             match self {
++                Self::TernUpdateAnimatedProperties(..) => target!("TernUpdateAnimatedProperties"),
+                 Self::ChangeRunningAnimationsState(..) => target!("ChangeRunningAnimationsState"),
+                 Self::SetFrameTreeForWebView(..) => target!("SetFrameTreeForWebView"),
+                 Self::SetThrottled(..) => target!("SetThrottled"),

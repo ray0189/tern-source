@@ -474,6 +474,42 @@ def ca_pixels(_):
 
 case("anim.compositor_pixels", ["wait 0.5", f"screenshot {CA_PPM}", "wait 1.5"] + async_case("anim.compositor_pixels", "return true;"), ca_pixels)
 
+# --- Inline SVG: painted from a snapshot of the subtree. Changes deep in it must be repainted,
+# also while it keeps changing every frame, with CSS colors, var(), gradients and <image>.
+SVG_DYN_PPM = tempfile.mkstemp(suffix=".ppm")[1]
+case("svg.dynamic_setup", go(A + "/") + async_case("svg.dynamic_setup", """
+     const c = document.createElement('canvas'); c.width = c.height = 20; const g = c.getContext('2d'); g.fillStyle = 'rgb(0,0,255)'; g.fillRect(0, 0, 20, 20);
+     const blob = URL.createObjectURL(await new Promise(r => c.toBlob(r)));
+     document.body.innerHTML = '<style>body{margin:0;background:#fff} :root{--k:rgb(255,0,0);--g:color(srgb 0 0.5 0)} .t{fill:rgb(0,0,255);transition:fill .3s} .t.on{fill:rgb(255,0,255)}</style>' +
+       '<svg width=600 height=100 style="display:block"><defs><linearGradient id=lg><stop offset=0 stop-color="rgb(255,128,0)"/><stop offset=1 stop-color="rgb(255,128,0)"/></linearGradient></defs>' +
+       '<g id=fade opacity=0><svg width=600 height=100><path d="M0 50H100" stroke="var(--k)" stroke-width=100 fill=none /></svg></g>' +
+       '<rect style="fill:var(--g);transition:fill .2s" x=100 width=100 height=100 /><rect x=200 width=100 height=100 fill="url(#lg)"/>' +
+       '<image x=300 width=100 height=100 href="' + blob + '"/><rect class=t x=400 width=100 height=100 /><g id=move><rect x=500 y=45 width=10 height=10 /></g></svg>';
+     await new Promise(r => setTimeout(r, 400));
+     document.getElementById('fade').setAttribute('opacity', '1');
+     document.querySelector('.t').classList.add('on');
+     let n = 0; window.__svgSpin = () => { document.getElementById('move').setAttribute('transform', 'translate(' + (n++ % 80) + ',0)'); requestAnimationFrame(window.__svgSpin); };
+     window.__svgSpin();
+     await new Promise(r => setTimeout(r, 1500));
+     return n > 20;"""), eq(True))
+
+
+def svg_dyn_pixels(_):
+    import re as _re
+    data = Path(SVG_DYN_PPM).read_bytes()
+    m = _re.match(rb"P6\n# scale=([\d.]+)\n(\d+) (\d+)\n255\n", data)
+    if not m:
+        return False, "no screenshot"
+    scale, w = float(m.group(1)), int(m.group(2))
+    px = data[m.end():]
+    at = lambda x, y: tuple(px[(int(y * scale) * w + int(x * scale)) * 3:][:3])
+    want = {50: (255, 0, 0), 150: (0, 128, 0), 250: (255, 128, 0), 350: (0, 0, 255), 450: (255, 0, 255)}
+    got = {x: at(x, 50) for x in want}
+    return all(all(abs(a - b) < 30 for a, b in zip(got[x], want[x])) for x in want), f"pixels {got}"
+
+
+case("svg.dynamic_pixels", [f"screenshot-now {SVG_DYN_PPM}"] + async_case("svg.dynamic_pixels", "window.__svgSpin = () => {}; return true;"), svg_dyn_pixels)
+
 # --- Service workers (server routes /sw/*: tests/e2e/server.py) ----------------------------
 # register + lifecycle + claim, fetch interception (synthesized, pass-through, cache), messages,
 # an offline navigation answered from Cache Storage, and (RESTART) the same after a restart.

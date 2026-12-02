@@ -1,0 +1,338 @@
+# servo-media-thread 0.8.0 (crates.io) -> Tern
+--- a/servo-media-thread/Cargo.toml
++++ b/servo-media-thread/Cargo.toml
+@@ -35,6 +35,9 @@
+ [dependencies.euclid]
+ version = "0.22"
+ 
++[dependencies.getrandom]
++version = "0.2"
++
+ [dependencies.ipc-channel]
+ version = "0.23"
+ 
+@@ -69,6 +72,10 @@
+ 
+ [dependencies.webrender_api]
+ version = "0.70"
++
++# Tern patch: GPU presentation of frames from sandboxed content processes (remote_present).
++[target.'cfg(target_os = "macos")'.dependencies.servo-media-gstreamer]
++version = "=0.8.0"
+ 
+ [lints.clippy]
+ manual_string_new = "warn"
+--- a/servo-media-thread/lib.rs
++++ b/servo-media-thread/lib.rs
+@@ -3,6 +3,7 @@
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+ #![deny(unsafe_code)]
++//! Tern patch: remote video presentation (see `RemoteVideoFrame`).
+ #![allow(clippy::type_complexity)]
+ 
+ mod media_thread;
+@@ -17,7 +18,7 @@
+     WebRenderImageHandlerType,
+ };
+ use serde::{Deserialize, Serialize};
+-use servo_base::generic_channel::{self, GenericCallback, GenericReceiver, GenericSender};
++use servo_base::generic_channel::{self, GenericCallback, GenericReceiver, GenericSender, GenericSharedMemory};
+ use servo_config::pref;
+ pub use servo_media::player::context::{GlApi, GlContext, NativeDisplay, PlayerGLContext};
+ 
+@@ -34,11 +35,35 @@
+ /// the video player which lives in htmlmediaelement
+ #[derive(Debug, Deserialize, Serialize)]
+ pub enum GLPlayerMsgForward {
+-    PlayerId(u64),
++    /// Tern patch: the player id and a random secret; `RemoteFrame` must carry the secret, so a
++    /// content process can only present frames for players it registered.
++    PlayerId(u64, u64),
+     Lock(GenericSender<(u32, Size2D<i32>, usize)>),
+     Unlock(),
+ }
+ 
++/// Tern patch: a decoded YUV frame from a (sandboxed, GL-less) content process, to be colour
++/// converted on the GPU in the browser process. `data` holds tightly packed planes.
++#[derive(Deserialize, Serialize)]
++pub struct RemoteVideoFrame {
++    pub width: i32,
++    pub height: i32,
++    /// GStreamer format name: "NV12" or "P010_10LE".
++    pub format: String,
++    /// GStreamer colorimetry string (matrix, range, transfer, primaries).
++    pub colorimetry: String,
++    pub data: GenericSharedMemory,
++}
++
++impl std::fmt::Debug for RemoteVideoFrame {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "RemoteVideoFrame({}x{} {} {})", self.width, self.height, self.format, self.colorimetry)
++    }
++}
++
++/// Browser-process GL context for remote video presentation (CGL handle, GL 3+).
++static REMOTE_GL: Mutex<Option<(usize, bool)>> = Mutex::new(None);
++
+ /// GLPlayer thread Message API
+ ///
+ /// These are the messages that the thread will receive from the
+@@ -48,6 +73,8 @@
+ pub enum GLPlayerMsg {
+     /// Registers an instantiated player in DOM
+     RegisterPlayer(GenericCallback<GLPlayerMsgForward>),
++    /// Tern patch: present a frame for player `id` (see [`RemoteVideoFrame`]).
++    RemoteFrame(u64, u64, RemoteVideoFrame),
+     /// Unregisters a player's ID
+     UnregisterPlayer(u64),
+     /// Locks a specific texture from a player. Lock messages are used
+@@ -143,7 +170,32 @@
+         window_gl_context.api = api;
+     }
+ 
++    /// Tern patch: present video from content processes on the GPU of this (browser) process.
++    /// Call before Servo is built, with the embedder's CGL context. Content processes keep
++    /// software output (`GlContext::Unknown`) and send YUV frames instead.
++    pub fn initialize_remote_presentation(cgl: usize, gl3: bool) {
++        *REMOTE_GL.lock().unwrap() = Some((cgl, gl3));
++    }
++
+     pub fn initialize_image_handler(external_image_handlers: &mut WebRenderExternalImageHandlers) {
++        #[cfg(target_os = "macos")]
++        if let Some((cgl, gl3)) = *REMOTE_GL.lock().unwrap() {
++            let mut window_gl_context = WINDOW_GL_CONTEXT.lock().unwrap();
++            if window_gl_context.glplayer_thread_sender.is_some() {
++                return;
++            }
++            let Some(presenter) = servo_media_gstreamer::remote_present::RemotePresenter::new(cgl, gl3) else {
++                warn!("Remote video presentation unavailable (GStreamer GL missing)");
++                return;
++            };
++            let remote = media_thread::RemotePlayers::default();
++            let thread_sender =
++                GLPlayerThread::start_remote(external_image_handlers.id_manager(), presenter, remote.clone());
++            let image_handler = Box::new(GLPlayerExternalImages::new_remote(thread_sender.clone(), remote));
++            external_image_handlers.set_handler(image_handler, WebRenderImageHandlerType::Media);
++            window_gl_context.glplayer_thread_sender = Some(thread_sender);
++            return;
++        }
+         if !pref!(media_glvideo_enabled) {
+             return;
+         }
+@@ -200,6 +252,12 @@
+         GenericSender<(u32, Size2D<i32>, usize)>,
+         GenericReceiver<(u32, Size2D<i32>, usize)>,
+     ),
++    /// Tern patch: remotely presented players (frames converted in this process) and the
++    /// frames WebRender currently holds locked (kept alive until `unlock`).
++    #[cfg(target_os = "macos")]
++    remote: Option<media_thread::RemotePlayers>,
++    #[cfg(target_os = "macos")]
++    locked: rustc_hash::FxHashMap<u64, std::sync::Arc<servo_media_gstreamer::remote_present::PresentedFrame>>,
+ }
+ 
+ impl GLPlayerExternalImages {
+@@ -207,12 +265,39 @@
+         Self {
+             glplayer_channel: sender,
+             lock_channel: generic_channel::channel().unwrap(),
++            #[cfg(target_os = "macos")]
++            remote: None,
++            #[cfg(target_os = "macos")]
++            locked: Default::default(),
+         }
+     }
++
++    #[cfg(target_os = "macos")]
++    fn new_remote(sender: GenericSender<GLPlayerMsg>, remote: media_thread::RemotePlayers) -> Self {
++        Self { remote: Some(remote), ..Self::new(sender) }
++    }
+ }
+ 
+ impl WebRenderExternalImageApi for GLPlayerExternalImages {
+     fn lock(&mut self, id: u64) -> (ExternalImageSource<'_>, Size2D<i32>) {
++        // Tern patch: remote presentation answers from this process, no round trip to script.
++        #[cfg(target_os = "macos")]
++        if let Some(remote) = &self.remote {
++            let frame = remote.latest(id);
++            let (texture, size) = match &frame {
++                Some(f) => (f.texture_id(), Size2D::new(f.size().0, f.size().1)),
++                None => (0, Size2D::new(1, 1)),
++            };
++            match frame {
++                Some(f) => {
++                    self.locked.insert(id, f);
++                },
++                None => {
++                    self.locked.remove(&id);
++                },
++            }
++            return (ExternalImageSource::NativeTexture(texture), size);
++        }
+         // The GLPlayerMsgForward::Lock message inserts a fence in the
+         // GLPlayer command queue.
+         self.glplayer_channel
+@@ -230,6 +315,11 @@
+     }
+ 
+     fn unlock(&mut self, id: u64) {
++        #[cfg(target_os = "macos")]
++        if self.remote.is_some() {
++            self.locked.remove(&id);
++            return;
++        }
+         self.glplayer_channel.send(GLPlayerMsg::Unlock(id)).unwrap();
+     }
+ }
+--- a/servo-media-thread/media_thread.rs
++++ b/servo-media-thread/media_thread.rs
+@@ -14,21 +14,44 @@
+ /// constellation.
+ use crate::{GLPlayerMsg, GLPlayerMsgForward};
+ 
++/// Tern patch: per-player GPU presentation pipelines, shared between the GLPlayer thread
++/// (which feeds frames) and WebRender's external-image handler (which locks textures).
++#[cfg(target_os = "macos")]
++#[derive(Clone, Default)]
++pub(crate) struct RemotePlayers(
++    std::sync::Arc<std::sync::Mutex<FxHashMap<u64, servo_media_gstreamer::remote_present::RemotePlayer>>>,
++);
++
++#[cfg(target_os = "macos")]
++impl RemotePlayers {
++    pub(crate) fn latest(&self, id: u64) -> Option<std::sync::Arc<servo_media_gstreamer::remote_present::PresentedFrame>> {
++        self.0.lock().unwrap().get(&id).and_then(|p| p.latest())
++    }
++}
++
+ /// A GLPlayerThread manages the life cycle and message demultiplexing of
+ /// a set of video players with GL render.
+ pub struct GLPlayerThread {
+     /// Map of live players.
+     players: FxHashMap<u64, GenericCallback<GLPlayerMsgForward>>,
++    /// Tern patch: per-player secret handed to the registering content process.
++    secrets: FxHashMap<u64, u64>,
+     /// List of registered webrender external images.
+     /// We use it to get an unique ID for new players.
+     external_image_id_manager: WebRenderExternalImageIdManager,
++    /// Tern patch: remote presentation (None on the original GL-video path).
++    #[cfg(target_os = "macos")]
++    remote: Option<(servo_media_gstreamer::remote_present::RemotePresenter, RemotePlayers)>,
+ }
+ 
+ impl GLPlayerThread {
+     pub fn new(external_image_id_manager: WebRenderExternalImageIdManager) -> Self {
+         GLPlayerThread {
+             players: Default::default(),
++            secrets: Default::default(),
+             external_image_id_manager,
++            #[cfg(target_os = "macos")]
++            remote: None,
+         }
+     }
+ 
+@@ -53,6 +76,30 @@
+         sender
+     }
+ 
++    /// Tern patch: start the thread in remote-presentation mode.
++    #[cfg(target_os = "macos")]
++    pub(crate) fn start_remote(
++        external_image_id_manager: WebRenderExternalImageIdManager,
++        presenter: servo_media_gstreamer::remote_present::RemotePresenter,
++        remote: RemotePlayers,
++    ) -> GenericSender<GLPlayerMsg> {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        thread::Builder::new()
++            .name("GLPlayer".to_owned())
++            .spawn(move || {
++                let mut renderer = GLPlayerThread::new(external_image_id_manager);
++                renderer.remote = Some((presenter, remote));
++                loop {
++                    let Ok(msg) = receiver.recv() else { return };
++                    if renderer.handle_msg(msg) {
++                        return;
++                    }
++                }
++            })
++            .expect("Thread spawning failed");
++        sender
++    }
++
+     /// Handles a generic GLPlayerMsg message
+     #[inline]
+     fn handle_msg(&mut self, msg: GLPlayerMsg) -> bool {
+@@ -63,10 +110,71 @@
+                     .external_image_id_manager
+                     .next_id(WebRenderImageHandlerType::Media);
+                 self.players.insert(id.0, sender.clone());
+-                sender.send(GLPlayerMsgForward::PlayerId(id.0)).unwrap();
++                let mut secret = [0u8; 8];
++                if getrandom::getrandom(&mut secret).is_err() {
++                    warn!("No randomness for a player secret; remote frames disabled for it");
++                }
++                let secret = u64::from_ne_bytes(secret);
++                self.secrets.insert(id.0, secret);
++                sender.send(GLPlayerMsgForward::PlayerId(id.0, secret)).unwrap();
+             },
++            GLPlayerMsg::RemoteFrame(id, secret, frame) => {
++                #[cfg(target_os = "macos")]
++                if let Some((presenter, remote)) = &self.remote {
++                    // Only the content process that registered the player may present for it
++                    // (ids are sequential; the secret is not guessable). A zero secret means
++                    // no randomness was available: refuse.
++                    if secret == 0 || self.secrets.get(&id) != Some(&secret) {
++                        warn!("Remote frame for an unknown player or with a wrong secret");
++                        return false;
++                    }
++                    // Colorimetry goes into GStreamer caps: short, plain tokens only.
++                    if frame.colorimetry.len() > 64 ||
++                        !frame.colorimetry.bytes().all(|b| b.is_ascii_alphanumeric() || b == b':' || b == b'-')
++                    {
++                        warn!("Rejected remote frame colorimetry");
++                        return false;
++                    }
++                    let mut map = remote.0.lock().unwrap();
++                    let needs_new = map
++                        .get(&id)
++                        .is_none_or(|p| !p.matches(&frame.format, frame.width, frame.height, &frame.colorimetry));
++                    if needs_new {
++                        // Bounded dimensions: a compromised content process must not make
++                        // this process allocate unbounded GPU memory.
++                        if !(1..=8192).contains(&frame.width) || !(1..=8192).contains(&frame.height) ||
++                            !matches!(frame.format.as_str(), "NV12" | "P010_10LE")
++                        {
++                            warn!("Rejected remote frame {:?}", frame);
++                            return false;
++                        }
++                        map.remove(&id);
++                        match servo_media_gstreamer::remote_present::RemotePlayer::new(
++                            presenter, &frame.format, frame.width, frame.height, &frame.colorimetry,
++                        ) {
++                            Some(p) => {
++                                map.insert(id, p);
++                            },
++                            None => {
++                                warn!("Could not create a remote video pipeline for {:?}", frame);
++                                return false;
++                            },
++                        }
++                    }
++                    if let Some(p) = map.get(&id) {
++                        p.push(&frame.data);
++                    }
++                }
++                #[cfg(not(target_os = "macos"))]
++                let _ = (id, secret, frame);
++            },
+             GLPlayerMsg::UnregisterPlayer(id) => {
++                #[cfg(target_os = "macos")]
++                if let Some((_, remote)) = &self.remote {
++                    remote.0.lock().unwrap().remove(&id);
++                }
+                 self.external_image_id_manager.remove(&ExternalImageId(id));
++                self.secrets.remove(&id);
+                 if self.players.remove(&id).is_none() {
+                     warn!("Tried to remove an unknown player");
+                 }
